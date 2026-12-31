@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -107,6 +108,18 @@ class InitializationTests(unittest.TestCase):
             self.assertIn("modified", result.stderr)
             self.assertEqual(fingerprint(project), before)
 
+    def test_demo_index_cannot_remove_unrelated_sources(self):
+        with project_copy() as project:
+            index = project / "scripts/template/demo-files.json"
+            records = json.loads(index.read_bytes())
+            records["NOTICE"] = hashlib.sha256((project / "NOTICE").read_bytes()).hexdigest()
+            index.write_text(json.dumps(records), encoding="utf-8")
+            before = fingerprint(project)
+            result = initialize(project, "--remove-demo")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unexpected demo source NOTICE", result.stderr)
+            self.assertEqual(fingerprint(project), before)
+
     def test_blank_preserves_untracked_files_and_rewrites_only_application_namespace(self):
         with project_copy() as project:
             page = project / "rust/app/src/demo/personal-notes.md"
@@ -122,6 +135,9 @@ class InitializationTests(unittest.TestCase):
             self.assertEqual(page.read_bytes(), b"private notes")
             self.assertFalse(list((project / "android/app/src").rglob("NativeAppTest.kt")))
             self.assertTrue(list((project / "android/app/src").rglob("ViewAssertions.kt")))
+            macro = project / "android/macrobenchmark/src"
+            self.assertFalse(list(macro.rglob("PerformanceListBenchmark.kt")))
+            self.assertTrue(list(macro.rglob("AppBenchmark.kt")))
             for path in (project / "android/app/src").rglob("*.kt"):
                 self.assertTrue(path.read_text(encoding="utf-8").startswith("package org.example.lighthouse"))
             self.assertTrue(list((project / "android/renderer/src").rglob("NativeBridge.kt")))

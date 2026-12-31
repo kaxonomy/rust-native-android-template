@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
@@ -15,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import dev.rustnative.platform.AndroidServices
 import dev.rustnative.platform.Capability
 import dev.rustnative.platform.ServicePolicy
@@ -57,7 +59,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        host = FrameLayout(this)
+        host =
+            FrameLayout(this).apply {
+                id = R.id.native_host
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
         setContentView(host)
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             val edges =
@@ -123,6 +129,8 @@ class MainActivity : AppCompatActivity() {
                 if (frame.base == 0) {
                     views.restorePresentation(pendingPresentation)
                     pendingPresentation = null
+                    // Count native initialization and layout in time to fully drawn.
+                    host.doOnPreDraw { reportFullyDrawn() }
                 }
                 back.isEnabled = frame.canGoBack
             },

@@ -51,3 +51,13 @@ Feature generators register a concrete serializable state field per route, with 
 Isolate the removable demo behind a single module. Keep a typed stack per tab and validate both the tab roots and the allowed child sequences before restoring a task. Parse the exact application scheme and authority in Android and a finite set of routes in Rust. Provide a typed document parameter and bounded Unicode-safe pages for license text.
 
 Generate the 10,000 rows only when the list first opens. Share the immutable results between declarations and reconcile edits by stable key. A small native cache restores viewport anchors on navigation. Keep search terms and generated data out of the process snapshot. Performance diagnostics measure actual Rust filter work and compile only with debug assertions.
+
+## 012 · Measure at each boundary
+
+Isolate serialization and reconciliation in the host harness. Time JNI from the Android worker and trace startup and list interactions in a separately signed, optimized benchmark package. The first native hierarchy can arrive after the Activity starts, so report fully drawn on its first pre-draw. Keep emulator smoke runs separate from physical performance budgets.
+
+Lock the runtime configurations that supply the packaged Android code. The optional image loader yields three dependency graphs, selected by effective modules after overrides. Use the same selection for packaging and lockfiles. Match the shipped Rust library to its debug symbols by ABI and GNU build ID. Keep the R8 map, bundle, APK and native symbols together with checksums.
+
+## 013 · Update framework sources without taking ownership of app files
+
+Compare two trusted upstream commits in a separate checkout. Apply a compatible framework fix only if each local file still matches its old upstream bytes. Keep the generated app's identity and original template version. A protocol, host, dependency or schema change requires explicit integration and verification. This keeps framework updates available to apps with independent Git histories.

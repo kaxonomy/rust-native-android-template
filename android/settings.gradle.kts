@@ -80,7 +80,14 @@ val modules = knownModules.filter { name ->
 
 rootProject.name = projectName
 
-include(":app", ":renderer", ":platform")
+include(":app", ":renderer", ":platform", ":macrobenchmark")
+
+val imageDependencies =
+    when {
+        "images" !in modules -> "no-images"
+        "network" in modules -> "remote-images"
+        else -> "local-images"
+    }
 
 val templateProperties =
     mapOf(
@@ -89,6 +96,7 @@ val templateProperties =
         "templateVersion" to appVersion,
         "templateVersionCode" to appVersionCode.toInt(),
         "templateModules" to modules.joinToString(","),
+        "templateImageDependencies" to imageDependencies,
         "templateDemo" to demo,
     )
 

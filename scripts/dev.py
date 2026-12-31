@@ -497,9 +497,11 @@ def dispatch(args):
                 gradle("clean")
         case "benchmark":
             if args.android:
+                if args.smoke:
+                    options.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dryRunMode.enable=true")
                 gradle(":macrobenchmark:connectedBenchmarkAndroidTest", options=options)
             else:
-                cargo("bench", "--locked", "--workspace")
+                cargo("bench", "--locked", "-p", "native-bridge", "--bench", "runtime")
         case "release":
             gradle(":app:assembleRelease", ":app:bundleRelease", options=options)
     return 0
@@ -538,6 +540,8 @@ def make_parser():
             command.add_argument("--serial", help="select an ADB device instead of ANDROID_SERIAL")
         if name == "benchmark":
             command.add_argument("--android", action="store_true", help="run on the attached Android device")
+            command.add_argument("--smoke", action="store_true",
+                                 help="exercise each Android benchmark once in AndroidX dry-run mode")
     for name, (_, description) in TEMPLATE_COMMANDS.items():
         commands.add_parser(name, help=description)
     return parser
@@ -552,6 +556,8 @@ def main(argv=None):
                           check=False).returncode
         parser = make_parser()
         args = parser.parse_args(argv)
+        if args.command == "benchmark" and args.smoke and not args.android:
+            parser.error("--smoke requires --android.")
         if getattr(args, "abis", None) or getattr(args, "preset", None):
             host_only = getattr(args, "rust_only", False) or (
                 args.command == "benchmark" and not args.android

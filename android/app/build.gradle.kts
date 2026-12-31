@@ -14,6 +14,24 @@ val templateVersion = extra["templateVersion"] as String
 val templateVersionCode = extra["templateVersionCode"] as Int
 val modules = (extra["templateModules"] as String).split(',').filter(String::isNotEmpty)
 val templateDemo = extra["templateDemo"] as Boolean
+val imageDependencies = extra["templateImageDependencies"] as String
+
+// Lock the resolved graph shipped in each APK, including the renderer and platform libraries.
+dependencyLocking {
+    lockFile.set(layout.projectDirectory.file("gradle-$imageDependencies.lockfile"))
+}
+
+val packagedClasspaths =
+    setOf(
+        "debugRuntimeClasspath",
+        "releaseRuntimeClasspath",
+        "benchmarkRuntimeClasspath",
+        "debugAndroidTestRuntimeClasspath",
+    )
+
+configurations.configureEach {
+    if (name in packagedClasspaths) resolutionStrategy.activateDependencyLocking()
+}
 
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val selectedAbis =

@@ -1,0 +1,25 @@
+{
+  "context": {
+    "format": "bench"
+  },
+  "values": {
+    "counter_reconcile.p50_ns": 868,
+    "counter_reconcile.p95_ns": 912,
+    "frame_encode.p50_ns": 316,
+    "frame_encode.p95_ns": 327,
+    "list_arc_noop.p50_ns": 318,
+    "list_arc_noop.p95_ns": 338,
+    "list_filter.p50_ns": 364365,
+    "list_filter.p95_ns": 404132,
+    "list_first_mount.p50_ns": 1339083,
+    "list_first_mount.p95_ns": 1521725,
+    "list_targeted_update.p50_ns": 103610,
+    "list_targeted_update.p95_ns": 109380,
+    "request_decode.p50_ns": 379,
+    "request_decode.p95_ns": 407,
+    "session_round_trip.p50_ns": 17827,
+    "session_round_trip.p95_ns": 18850,
+    "session_stale_event.p50_ns": 219,
+    "session_stale_event.p95_ns": 229
+  }
+}

@@ -11,6 +11,7 @@ INDEX = Path("scripts/template/demo-files.json")
 PATTERNS = (
     "rust/app/src/demo/**/*",
     "android/app/src/androidTest/kotlin/**/NativeAppTest.kt",
+    "android/macrobenchmark/src/main/kotlin/**/PerformanceListBenchmark.kt",
     "docs/demo/**/*",
 )
 
@@ -23,8 +24,19 @@ def digest(path: Path, data: bytes) -> str:
 
 def verified_paths(changes: Changes) -> set[Path]:
     records = json.loads(changes.read(INDEX))
+    if not isinstance(records, dict) or "rust/app/src/demo/mod.rs" not in records:
+        raise TemplateError("Expected a complete demo removal index.")
+    # An index edit must never authorize deletion of unrelated application files.
+    candidates = {
+        path.relative_to(changes.root).as_posix()
+        for pattern in PATTERNS
+        for path in changes.root.glob(pattern)
+        if path.is_file()
+    }
     paths = set()
     for name, expected in records.items():
+        if name not in candidates:
+            raise TemplateError(f"Missing or unexpected demo source {name}.")
         path = Path(name)
         if digest(path, changes.read_bytes(path)) != expected:
             raise TemplateError(f"Demo source {path} was modified. Keep or move your edits before removal.")

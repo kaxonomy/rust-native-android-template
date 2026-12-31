@@ -63,7 +63,10 @@ class NativeViews(
         var pendingRowsRestore: PendingRowsRestore? = null
     }
 
-    private val palette = ViewPalette(context)
+    // Respect host resource overrides (for example, a localized or scaled view subtree).
+    // Keep the Activity for navigation callbacks and window-scoped overlays.
+    private val viewContext = host.context
+    private val palette = ViewPalette(viewContext)
     private val nodes = mutableMapOf<Int, Node>()
     private val routeViewports = linkedMapOf<Int, ViewportAnchor>()
     private var screen: Node? = null
@@ -365,21 +368,21 @@ class NativeViews(
         when (kind) {
             Kind.Screen ->
                 containerWidget(
-                    NativeLinear(context, LinearLayout.VERTICAL).apply {
+                    NativeLinear(viewContext, LinearLayout.VERTICAL).apply {
                         isFocusableInTouchMode = true
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
                 )
-            Kind.ScrollView -> containerWidget(NativeScroll(context))
+            Kind.ScrollView -> containerWidget(NativeScroll(viewContext))
             Kind.Column,
             Kind.Container,
-            Kind.Card -> containerWidget(NativeLinear(context, LinearLayout.VERTICAL))
-            Kind.Row -> containerWidget(NativeLinear(context, LinearLayout.HORIZONTAL))
+            Kind.Card -> containerWidget(NativeLinear(viewContext, LinearLayout.VERTICAL))
+            Kind.Row -> containerWidget(NativeLinear(viewContext, LinearLayout.HORIZONTAL))
             Kind.Stack,
-            Kind.NavigationStack -> containerWidget(NativeStack(context))
-            Kind.Grid -> containerWidget(NativeGrid(context))
+            Kind.NavigationStack -> containerWidget(NativeStack(viewContext))
+            Kind.Grid -> containerWidget(NativeGrid(viewContext))
             Kind.Text -> {
-                val text = TextView(context)
+                val text = TextView(viewContext)
                 Widget(
                     text,
                     render = { state ->
@@ -388,7 +391,7 @@ class NativeViews(
                 )
             }
             Kind.Button -> {
-                val button = NativeButton(context, palette)
+                val button = NativeButton(viewContext, palette)
                 Widget(button, render = button::render, close = button::close)
             }
             Kind.TextField,
@@ -396,7 +399,7 @@ class NativeViews(
             Kind.SearchField -> {
                 val field =
                     NativeTextField(
-                        context,
+                        viewContext,
                         host,
                         kind,
                         { pending(id) },
@@ -413,12 +416,12 @@ class NativeViews(
             Kind.Spacer,
             Kind.Divider ->
                 Widget(
-                    View(context).apply {
+                    View(viewContext).apply {
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
                 )
             Kind.VirtualizedList -> {
-                val list = VirtualList(context, id, emit, palette)
+                val list = VirtualList(viewContext, id, emit, palette)
                 Widget(list, close = list::close)
             }
             Kind.RichText,
@@ -426,12 +429,12 @@ class NativeViews(
             Kind.Icon,
             Kind.Avatar,
             Kind.Badge,
-            Kind.IconButton -> contentWidget(context, kind, id, palette, emit)
+            Kind.IconButton -> contentWidget(viewContext, kind, id, palette, emit)
             Kind.Checkbox,
             Kind.Switch,
             Kind.RadioButton,
             Kind.Slider,
-            Kind.Dropdown -> inputWidget(context, kind, id, palette, emit)
+            Kind.Dropdown -> inputWidget(viewContext, kind, id, palette, emit)
             Kind.TopAppBar,
             Kind.BottomNavigation,
             Kind.NavigationDrawer,

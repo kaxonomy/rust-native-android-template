@@ -27,7 +27,7 @@ is long native new null object package private protected public return short sta
 switch synchronized this throw throws transient true try typealias typeof val var void volatile when while
 """.split())
 RESERVED_PACKAGES = ("android", "java", "javax", "kotlin", "androidx", "dev.rustnative.renderer",
-                     "dev.rustnative.platform")
+                     "dev.rustnative.platform", "dev.rustnative.macrobenchmark")
 
 
 def label(value: str, field: str) -> str:
@@ -120,6 +120,12 @@ def lockfile(changes: Changes, app: str, bridge: str, old: str, project: str) ->
             original = changes.read(manifest)
             (temp / member / "src").mkdir(parents=True)
             (temp / member / "src/lib.rs").touch()
+            for bench in tomllib.loads(original).get("bench", []):
+                # Cargo discovers explicit bench targets while reconciling the lock.
+                bench_name = module_name(bench["name"])
+                benches = temp / member / "benches"
+                benches.mkdir(exist_ok=True)
+                (benches / f"{bench_name}.rs").touch()
             (temp / manifest).write_text({APP: app, BRIDGE: bridge}.get(manifest, original), encoding="utf-8")
         cmd = [cargo, "update", "--workspace"]
         try:

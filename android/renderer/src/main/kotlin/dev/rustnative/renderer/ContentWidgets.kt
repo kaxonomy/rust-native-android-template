@@ -18,7 +18,6 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 
 internal fun nativeIcon(context: Context, name: String): Drawable? =
@@ -61,7 +60,7 @@ internal fun nativeIcon(context: Context, name: String, selected: Boolean): Draw
 }
 
 internal fun contentWidget(
-    context: AppCompatActivity,
+    context: Context,
     kind: Kind,
     id: Int,
     palette: ViewPalette,

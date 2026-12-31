@@ -9,6 +9,10 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[bench]]
+name = "runtime"
+harness = false
+
 [features]
 default = ["standard", "demo"]
 minimal = []

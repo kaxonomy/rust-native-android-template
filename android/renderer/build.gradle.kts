@@ -1,8 +1,8 @@
 plugins { alias(libs.plugins.android.library) }
 
-val modules = (extra["templateModules"] as String).split(',')
-val images = "images" in modules
-val remoteImages = images && "network" in modules
+val imageDependencies = extra["templateImageDependencies"] as String
+val images = imageDependencies != "no-images"
+val remoteImages = imageDependencies == "remote-images"
 
 android {
     namespace = "dev.rustnative.renderer"

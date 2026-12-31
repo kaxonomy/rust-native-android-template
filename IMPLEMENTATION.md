@@ -45,8 +45,11 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 8. Quality assurance
 
-- [ ] Run Rust, Python, Kotlin, lint, native, Espresso, bridge, accessibility and lifecycle checks.
-- [ ] Measure host performance, startup, scrolling, memory, JNI and release size. Record environment and comparison procedure.
+- [x] Run Rust formatting, Clippy, 66 Rust tests and examples, 65 Python tests and 39 JVM tests. Run Kotlin formatting, Android lint, 31 app tests and a Keystore test on Android 15. Verify RTL gestures and text wrapping at 200% scale.
+- [x] Exercise all three locked dependency graphs. Verify an incremental Gradle build with all 78 tasks up to date and configuration cache reused. Verify the 177-entry license inventory.
+- [x] Verify signed and unsigned three-ABI APK and AAB packages, symbols, mapping and checksums. Use disposable signing credentials. Retain the unsigned size baseline.
+- [x] Record host, JNI and emulator observations in [the performance guide](docs/performance/README.md). Exercise four Macrobenchmark journeys in AndroidX dry-run mode. Normal timing mode rejected the emulator as expected.
+- [ ] Validate startup, RSS, frame budgets and battery on representative physical devices. Only emulators were available for this build.
 
 ## 9. GitHub integration
 

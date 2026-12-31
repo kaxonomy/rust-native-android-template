@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED = shutil.ignore_patterns(
     ".git", ".gradle", ".kotlin", ".idea", ".cxx", "target", "build", "__pycache__",
     "local.properties", "*.jks", "*.keystore", "*.p12", "*.pem", ".env*", "*.pyc", "*.iml",
-    ".template-transaction",
+    ".template-transaction", "artifacts",
 )
 
 

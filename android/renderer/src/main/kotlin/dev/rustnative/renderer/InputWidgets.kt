@@ -10,7 +10,6 @@ import android.widget.ArrayAdapter
 import android.widget.CheckedTextView
 import android.widget.CompoundButton
 import android.widget.LinearLayout
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -22,7 +21,7 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 
 internal fun inputWidget(
-    context: AppCompatActivity,
+    context: Context,
     kind: Kind,
     id: Int,
     palette: ViewPalette,

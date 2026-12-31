@@ -1,5 +1,10 @@
 {
   "android/app/src/androidTest/kotlin/dev/rustnative/starter/NativeAppTest.kt": "6da3cc43133c0ef858ade821915c5853c07452e41ad706f202012d8c60925143",
+  "android/macrobenchmark/src/main/kotlin/dev/rustnative/macrobenchmark/PerformanceListBenchmark.kt": "63439398160309ac108bcf2d84cb059e220e64f0b484f6ceb6fff47aed3e4797",
+  "docs/demo/components.png": "ef1fe55b07e3f56ec8766f4f7d2126bbf36b1d6134486914ea132a688d8fb4f0",
+  "docs/demo/home.png": "1161445bbe3e2ae58ea0e983dee7b4167bf2a00901cee6c58877fa9926ea895f",
+  "docs/demo/performance.png": "5970c8a0f0fdeed1bab42f90fc157f6487b5eb386d1104ca50ad4bce911642d0",
+  "docs/demo/settings.png": "21a4eafe9887a7abe674191a924fb08653ef3c604a8dc4a5b3794b09efe8cc03",
   "rust/app/src/demo/about.rs": "f8fda722ba2598d0734ecc8574cf96c1b6d4fa6c5f269146a7f8f06d89b664be",
   "rust/app/src/demo/gallery.rs": "671b192a12f728bf8cfb7304e21d32640bc2570e8c7e19cb862237a47858227b",
   "rust/app/src/demo/home.rs": "eabd36520e7f16bc2611fda61835c9b37325d6437d7a1d2e3db565b958c010f2",

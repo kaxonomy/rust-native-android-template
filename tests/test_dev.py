@@ -33,6 +33,7 @@ class DevTests(unittest.TestCase):
             ["build", "--preset", "unknown"],
             ["test", "--rust-only", "--preset", "full"],
             ["benchmark", "--abis", "x86_64"],
+            ["benchmark", "--smoke"],
         ):
             with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as error:
@@ -46,6 +47,18 @@ class DevTests(unittest.TestCase):
             ":app:assembleRelease", ":app:bundleRelease",
             options=["-Pabis=x86_64,arm64-v8a", "-Ppreset=full"],
         )
+
+    def test_benchmark_smoke_is_explicit_and_never_changes_the_normal_measurement(self):
+        with patch.object(dev, "gradle") as gradle:
+            dev.main(["benchmark", "--android", "--smoke", "--abis", "x86_64"])
+            dev.main(["benchmark", "--android"])
+        self.assertEqual(gradle.call_args_list, [
+            call(":macrobenchmark:connectedBenchmarkAndroidTest", options=[
+                "-Pabis=x86_64",
+                "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dryRunMode.enable=true",
+            ]),
+            call(":macrobenchmark:connectedBenchmarkAndroidTest", options=[]),
+        ])
 
     def test_template_delegate_keeps_values_and_status(self):
         arguments = ["--name", "App With Spaces", "--package", "com.example.app"]

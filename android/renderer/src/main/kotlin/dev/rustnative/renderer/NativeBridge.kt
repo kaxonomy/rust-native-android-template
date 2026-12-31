@@ -7,7 +7,7 @@ object NativeBridge {
         check(version() == 1) { "Incompatible native protocol" }
     }
 
-    private external fun version(): Int
+    external fun version(): Int
 
     external fun exchange(request: ByteArray): ByteArray
 

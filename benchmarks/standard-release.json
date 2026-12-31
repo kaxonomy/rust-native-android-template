@@ -1,0 +1,17 @@
+{
+  "context": {
+    "configured_modules": [
+      "images",
+      "storage"
+    ],
+    "format": "apk",
+    "preset": "standard",
+    "variant": "release"
+  },
+  "values": {
+    "apk_bytes": 8576346,
+    "lib/arm64-v8a/libnative_bridge.so": 2337424,
+    "lib/armeabi-v7a/libnative_bridge.so": 1947216,
+    "lib/x86_64/libnative_bridge.so": 2375008
+  }
+}

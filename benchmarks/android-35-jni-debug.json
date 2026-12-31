@@ -1,0 +1,13 @@
+{
+  "context": {
+    "format": "bench"
+  },
+  "values": {
+    "jni_batch.p50_ns": 45325,
+    "jni_batch.p95_ns": 127597,
+    "jni_mount.p50_ns": 6088839,
+    "jni_mount.p95_ns": 70794628,
+    "jni_version.p50_ns": 1489,
+    "jni_version.p95_ns": 1658
+  }
+}
