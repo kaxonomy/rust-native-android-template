@@ -53,6 +53,22 @@ class ComponentGeneratorTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original_source)
             self.assertEqual(example.read_bytes(), original_example)
 
+    def test_crlf_registry_is_preserved_in_preview_and_normalized_on_generation(self):
+        with generator_copy() as root:
+            registry = root / COMPONENTS / "mod.rs"
+            before = b"// Existing components.\r\npub mod heading;\r\n"
+            registry.write_bytes(before)
+
+            preview = run_generator(root, "status_card", "--dry-run")
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            self.assertEqual(registry.read_bytes(), before)
+
+            generated = run_generator(root, "status_card")
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            self.assertEqual(
+                registry.read_bytes(), b"// Existing components.\npub mod heading;\n\npub mod status_card;\n"
+            )
+
     def test_rejects_invalid_and_reserved_names(self):
         with generator_copy() as root:
             registry = root / COMPONENTS / "mod.rs"

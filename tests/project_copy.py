@@ -44,7 +44,7 @@ def generator_copy():
         components = project / app / "components"
         components.mkdir(parents=True)
         shutil.copyfile(ROOT / app / "lib.rs", project / app / "lib.rs")
-        (components / "mod.rs").write_text("pub mod heading;\n", encoding="utf-8")
+        (components / "mod.rs").write_text("pub mod heading;\n", encoding="utf-8", newline="\n")
         (components / "heading.rs").touch()
         registry = app / "features/mod.rs"
         original = (ROOT / registry).read_text(encoding="utf-8")
@@ -52,5 +52,7 @@ def generator_copy():
         preamble, marker, _ = original.partition("// Generated feature modules\n")
         if not marker:
             raise ValueError("Missing feature registry marker")
-        (project / registry).write_text(preamble + marker + "\nregister_features! {}\n", encoding="utf-8")
+        (project / registry).write_text(
+            preamble + marker + "\nregister_features! {}\n", encoding="utf-8", newline="\n"
+        )
         yield project

@@ -55,7 +55,8 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 - [x] Add CI, emulator, release and dependency workflows, Dependabot and issue and pull request templates. Pin actions to full verified upstream release commits.
 - [x] Check all workflows with actionlint and ShellCheck. Parse all eight YAML files, validate action references, run cargo-deny and check 177 notices with fresh caches and offline. Verify the release staging and checksum commands.
-- [ ] Check GitHub-hosted workflow results after pushing. Signing and publication require explicit manual release inputs.
+- [x] Enable the GitHub template setting and check the first hosted push. CI passed all three generated app builds, the three-ABI debug build and the host suite. Dependency checks, unsigned release verification and macOS tests passed. Signing and publication require explicit manual release inputs.
+- [x] Address the first extended-test failures. Write LF fixtures on every host and test CRLF preview and generation. Pass all 69 Python tests on Linux. Resolve the emulator tools from the installed SDK and verify discovery with the tools initially absent from PATH. Check [GitHub Actions](https://github.com/kaxonomy/rust-native-android-template/actions) for results by revision.
 
 ## 10. Final verification
 
@@ -69,5 +70,6 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 - [x] Verify optimized signed and unsigned APKs and App Bundles, matching APK and bundle certificates, R8 map, native symbols and all seven checksums per distribution. Use a temporary test key only. The unsigned standard APK measured 8,576,474 bytes for three ABIs, within 10% of the reference.
 - [x] Run 33 standard app tests and one Keystore test each on Android 8 (API 26) and Android 17 (API 37, 16 KiB pages). Exercise the signed release on both. On Android 17, search and update a row, then verify the About route and counter survive background process death and reopening from Recents.
 - [x] Check the generated minimal app on Android 8. Verify a generated feature retains state on return. Isolate an Espresso conflict with another UI automation client and verify 25 tests. Wait for the snackbar slide-in before tapping its action. Rebuild all three generated test APKs and run the revised test on Android 17.
+- [x] Run 25 tests on a generated full app without the demo on Android 17. Clone the published template, follow the README's blank standard app example, generate a feature and component, pass 56 Rust tests, build the APK and increment the generated counter on Android 17.
 
 Physical-device budgets remain open. The emulator runs cover x86_64. ARM libraries were compiled and inspected. Actual TalkBack speech, vendor-specific services, store delivery and production signing were outside these runs.

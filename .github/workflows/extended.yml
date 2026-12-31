@@ -55,6 +55,14 @@ jobs:
         run: |
           ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :platform:assembleDebugAndroidTest -Pabis=x86_64 -Ppreset=full
           ./gradlew --console=plain :app:assembleBenchmark :macrobenchmark:assembleBenchmark -Pabis=x86_64
+      - name: Add Android SDK tools to PATH
+        run: |
+          python - <<'PY' >> "$GITHUB_PATH"
+          from scripts.dev import adb_path, sdk_root, sdkmanager_path
+
+          root = sdk_root()
+          print(sdkmanager_path(root).parent, adb_path(root).parent, sep="\n")
+          PY
       - name: Prepare an isolated emulator
         run: |
           image='system-images;android-35;google_apis;x86_64'
