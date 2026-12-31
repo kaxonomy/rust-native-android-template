@@ -1,10 +1,10 @@
 # Third-party licenses
 
-The About screen reads [the offline inventory](inventory.txt). [Third-party notices](THIRD-PARTY-NOTICES.txt) contains the upstream attributions, license terms, and notices associated with those entries. Keep this file with release distributions.
+When the demo is present, its About screen reads [the offline inventory](inventory.txt). [Third-party notices](THIRD-PARTY-NOTICES.txt) contains the upstream attributions, license terms, and notices associated with those entries. Keep this file with release distributions.
 
 The inventory covers dependency inputs for all template presets and module overrides across the three supported Android ABIs. Gradle supplies the external AARs and JARs resolved by `releaseRuntimeClasspath` when all modules are enabled. The generator reads their cached Maven POMs, including inherited license declarations, and extracts license and notice files from the archives and embedded JARs. Gradle platforms and variant redirects without resolved artifacts are omitted.
 
-Rust entries come from the normal dependency closure of the bridge with storage, network, and demo features enabled. Cargo resolves each Android target separately against `Cargo.lock`. The inventory includes native code bundled with dependencies, including SQLite and the license notices shipped with AWS-LC and ring. It excludes development and build-only dependencies and procedural macros. Actual packaged code varies with the selected preset, target, linking, and R8 shrinking.
+Rust entries come from the normal dependency closure of the bridge with storage, network and the demo feature (when present) enabled. Cargo resolves each Android target separately against `Cargo.lock`. The inventory includes native code bundled with dependencies, including SQLite and the license notices shipped with AWS-LC and ring. It excludes development and build-only dependencies and procedural macros. Actual packaged code varies with the selected preset, target, linking, and R8 shrinking.
 
 ## Refresh or verify
 

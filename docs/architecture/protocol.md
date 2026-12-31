@@ -12,7 +12,7 @@ Each JNI byte array contains exactly one packet. The first four bytes are `52 4e
 | 1 | Frame epoch, base revision, revision, serial, can-go-back boolean, snapshot bytes, operation sequence |
 | 2 | Single error byte, 1 malformed, 2 incompatible version, 3 stale, 4 invalid state, 5 capacity exceeded |
 
-Mount (body 0) carries the environment followed by the last opaque snapshot. The environment contains the display name, app files directory, language tag, night/high-contrast/reduced-motion flags, version, preset and initial deep link. Batch (body 1) carries an event sequence. Each event targets a stable positive node ID or the session itself. The Rust side validates target kind, enabled state, ancestor visibility and selection bounds before dispatch.
+Mount (body 0) carries the environment followed by the last opaque snapshot. The environment contains the display name, app files directory, language tag, night/high-contrast/reduced-motion flags, version and build information, resolved module list and initial link path. Batch (body 1) carries an event sequence. Each event targets a stable positive node ID or the session itself. The Rust side validates target kind, enabled state, ancestor visibility and selection bounds before dispatch.
 
 | Event | Payload |
 | --- | --- |

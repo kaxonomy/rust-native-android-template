@@ -8,8 +8,7 @@ python scripts/dev.py add-feature account_history --dry-run
 python scripts/dev.py add-feature account_history
 ```
 
-The command also runs directly with `python scripts/template/add_feature.py
-account_history`. Use a short, non-reserved `lower_snake_case` name. The
+The command also runs directly with `python scripts/template/add_feature.py account_history`. Use a short, non-reserved `lower_snake_case` name. The
 generator refuses to overwrite an existing feature or its example.
 
 Choose **Open Account History** on the app's home screen. **Increase count**

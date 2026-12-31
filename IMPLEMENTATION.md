@@ -59,7 +59,7 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 10. Final verification
 
-- [ ] Document customization, architecture, upgrades, testing, release, agent recipes and troubleshooting.
+- [x] Document customization, architecture, upgrades, testing, release, agent recipes and troubleshooting. Verify internal Markdown links and screenshot paths.
 - [ ] Capture real application screenshots and verify example commands.
 - [ ] Clean build, rename with and without demo, generate features, test, build APKs, bundle and symbols.
 - [ ] Review architecture, compatibility and release evidence. List material gaps and any required external settings.
