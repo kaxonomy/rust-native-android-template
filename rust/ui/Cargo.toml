@@ -10,5 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+native-platform.workspace = true
+native-design.workspace = true
 serde.workspace = true
 thiserror.workspace = true

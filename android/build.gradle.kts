@@ -15,6 +15,7 @@ val formatter =
     configurations.create("formatter") {
         isCanBeConsumed = false
         isCanBeResolved = true
+        attributes.attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.SHADOWED))
     }
 
 dependencies { add(formatter.name, libs.ktfmt) }

@@ -125,6 +125,12 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Error> {
             for event in events {
                 match event {
                     _ if event.target().is_some_and(|n| !id(n)) => return Err(Error::Malformed),
+                    Event::Platform(reply) if reply.validate().is_err() => {
+                        return Err(Error::Malformed);
+                    }
+                    Event::Appearance(dark, light) if *dark > 0xffffff || *light > 0xffffff => {
+                        return Err(Error::Malformed);
+                    }
                     Event::Select(_, value) if *value > i32::MAX as u32 => {
                         return Err(Error::Malformed);
                     }
@@ -153,6 +159,13 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, Error> {
 pub fn encode_into(frame: &Frame, out: &mut Vec<u8>) -> Result<(), Error> {
     if frame.snapshot.len() > MAX_SNAPSHOT || frame.operations.len() > MAX_OPERATIONS {
         return Err(Error::Oversized);
+    }
+    if frame
+        .operations
+        .iter()
+        .any(|op| matches!(op, Op::Platform(call) if call.validate().is_err()))
+    {
+        return Err(Error::State);
     }
     out.clear();
     if out.capacity() > MAX_REQUEST {

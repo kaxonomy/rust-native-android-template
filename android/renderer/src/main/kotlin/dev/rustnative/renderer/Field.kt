@@ -1,8 +1,10 @@
 package dev.rustnative.renderer
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.text.Editable
 import android.text.InputFilter
+import android.text.InputType
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.Spanned
@@ -11,16 +13,18 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
-import kotlin.math.roundToInt
 
 internal class NativeTextField(
     context: Context,
     private val host: View,
+    private val kind: Kind,
     private val pending: () -> Boolean,
+    private val submitted: () -> Unit,
     private val changed: (String) -> Unit,
-) : TextInputLayout(context), TextWatcher, SpanWatcher {
+) : TextInputLayout(context), TextWatcher {
     val editor = TextInputEditText(this.context)
     private val editable: Editable
         get() = requireNotNull(editor.text)
@@ -29,11 +33,53 @@ internal class NativeTextField(
     private var applyingText = false
     private var deferredText: String? = null
     private val applyDeferred = Runnable { deferredText?.let(::updateText) }
+    private var currentIcon: Pair<String, Int>? = null
+
+    // A TextWatcher installed as a span would also receive Editable text events.
+    // Observe only composition here, keeping a single TextView listener for edits.
+    private val compositionWatcher =
+        object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, span: Any, start: Int, end: Int) = Unit
+
+            override fun onSpanChanged(
+                text: Spannable,
+                span: Any,
+                oldStart: Int,
+                oldEnd: Int,
+                newStart: Int,
+                newEnd: Int,
+            ) = Unit
+
+            override fun onSpanRemoved(text: Spannable, span: Any, start: Int, end: Int) {
+                if (deferredText != null && BaseInputConnection.getComposingSpanStart(text) < 0) {
+                    host.removeCallbacks(applyDeferred)
+                    host.post(applyDeferred)
+                }
+            }
+        }
 
     init {
+        boxBackgroundMode = BOX_BACKGROUND_OUTLINE
         editor.isSaveEnabled = false
-        editor.minimumHeight = (48 * resources.displayMetrics.density).roundToInt()
         editor.setSingleLine(true)
+        when (kind) {
+            Kind.PasswordField -> {
+                editor.inputType =
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                editor.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+            Kind.SearchField -> {
+                editor.imeOptions = EditorInfo.IME_ACTION_SEARCH
+                editor.setOnEditorActionListener { _, action, _ ->
+                    if (action != EditorInfo.IME_ACTION_SEARCH) false
+                    else {
+                        submitted()
+                        true
+                    }
+                }
+            }
+            else -> Unit
+        }
         editor.filters =
             editor.filters +
                 InputFilter { source, start, end, dest, destStart, destEnd ->
@@ -52,14 +98,31 @@ internal class NativeTextField(
                     }
                 }
         addView(editor, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        if (kind == Kind.PasswordField) endIconMode = END_ICON_PASSWORD_TOGGLE
+        if (kind == Kind.SearchField) endIconMode = END_ICON_CLEAR_TEXT
         editor.addTextChangedListener(this)
         // A composing span can end without a text change.
-        editable.setSpan(this, 0, editable.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        editable.setSpan(compositionWatcher, 0, editable.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
     }
 
-    fun setLabels(label: String, hint: String) {
-        this.hint = label.ifEmpty { hint }.ifEmpty { null }
-        placeholderText = hint.takeIf { it.isNotEmpty() && label.isNotEmpty() && it != label }
+    fun render(state: WidgetState, palette: ViewPalette) {
+        val minimumHeight = palette.dp(palette.theme.controlHeight)
+        if (editor.minimumHeight != minimumHeight) editor.minimumHeight = minimumHeight
+        val label = state.label.ifEmpty { state.hint }.ifEmpty { null }
+        if (hint?.toString() != label) hint = label
+        val placeholder =
+            state.hint.takeIf { it.isNotEmpty() && state.label.isNotEmpty() && it != label }
+        if (placeholderText?.toString() != placeholder) placeholderText = placeholder
+
+        val name = state.icon.ifEmpty { if (kind == Kind.SearchField) "search" else "" }
+        val tint = palette.get(Color.Muted)
+        if (currentIcon != (name to tint)) {
+            currentIcon = name to tint
+            startIconDrawable = nativeIcon(context, name)
+            setStartIconTintList(ColorStateList.valueOf(tint))
+            isStartIconCheckable = false
+        }
+        updateText(state.text)
     }
 
     fun updateText(value: String) {
@@ -92,7 +155,8 @@ internal class NativeTextField(
         deferredText = null
         host.removeCallbacks(applyDeferred)
         editor.removeTextChangedListener(this)
-        editable.removeSpan(this)
+        editor.setOnEditorActionListener(null)
+        editable.removeSpan(compositionWatcher)
     }
 
     override fun beforeTextChanged(value: CharSequence, start: Int, count: Int, after: Int) = Unit
@@ -102,29 +166,11 @@ internal class NativeTextField(
     override fun afterTextChanged(value: Editable) {
         if (applyingText) return
         // Autofill and accessibility actions can replace the entire Editable.
-        if (value.getSpanStart(this) < 0) {
-            value.setSpan(this, 0, value.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        if (value.getSpanStart(compositionWatcher) < 0) {
+            value.setSpan(compositionWatcher, 0, value.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         }
         deferredText = null
         changed(value.toString())
-    }
-
-    override fun onSpanAdded(text: Spannable, span: Any, start: Int, end: Int) = Unit
-
-    override fun onSpanChanged(
-        text: Spannable,
-        span: Any,
-        oldStart: Int,
-        oldEnd: Int,
-        newStart: Int,
-        newEnd: Int,
-    ) = Unit
-
-    override fun onSpanRemoved(text: Spannable, span: Any, start: Int, end: Int) {
-        if (deferredText != null && BaseInputConnection.getComposingSpanStart(text) < 0) {
-            host.removeCallbacks(applyDeferred)
-            host.post(applyDeferred)
-        }
     }
 
     private companion object {

@@ -9,15 +9,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.MainThread
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import com.google.android.material.R as MaterialR
-import com.google.android.material.button.MaterialButton
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /** Applies native View patches on the main thread. The session owns frame sequencing. */
 @MainThread
@@ -26,23 +29,34 @@ class NativeViews(
     private val host: FrameLayout,
     private val send: (Event) -> Unit,
     private val pending: (Int) -> Boolean,
+    private val dispatch: (dev.rustnative.platform.ServiceCall) -> Unit = {
+        error("No platform adapter attached")
+    },
 ) {
     private class Node(
         val id: Int,
         val kind: Kind,
-        val view: View,
+        val widget: Widget,
         val token: Any,
         val styleBinding: ViewStyle,
         val emit: (Event) -> Unit,
     ) {
+        val view: View
+            get() = widget.view
+
+        val minimumWidth = view.minimumWidth
+        val minimumHeight = view.minimumHeight
+
+        val state = WidgetState()
         val children = ArrayList<Node>()
         var parent: Node? = null
         var style = Style()
-        var label = ""
-        var hint = ""
-        var enabled = true
-        var clickable = false
-        var loading = false
+        var appliedStyle = Style()
+        var visible = true
+        var dirty = true
+        var styleDirty = true
+        var layoutDirty = false
+        var ownsTap = false
         var animation: ObjectAnimator? = null
     }
 
@@ -54,11 +68,20 @@ class NativeViews(
     fun apply(frame: Frame) {
         requireMainThread()
         check(!applying) { "Cannot apply nested native View frames" }
+        if (frame.base != 0 && frame.operations.isEmpty()) return
         val previousFocus = if (frame.base == 0) null else screen?.view?.findFocus()
         val effects = ArrayList<Op>()
+        var themeChanged = false
         applying = true
         try {
-            if (frame.base == 0) clear()
+            if (frame.base == 0) {
+                clear()
+            } else {
+                for (node in nodes.values) {
+                    if (node.kind == Kind.NavigationStack)
+                        (node.view as NativeStack).rememberFocus()
+                }
+            }
             for (op in frame.operations) {
                 when (op) {
                     is Op.CreateView -> create(op.id, op.kind)
@@ -74,15 +97,25 @@ class NativeViews(
                     is Op.UpdateStyle -> updateStyle(node(op.id), op.style)
                     is Op.RequestFocus,
                     is Op.ScrollTo,
-                    is Op.StartAnimation -> effects.add(op)
+                    is Op.StartAnimation,
+                    is Op.Platform -> effects.add(op)
+                    is Op.SetTheme -> {
+                        palette.setTheme(op.theme)
+                        themeChanged = true
+                    }
                     is Op.SpliceRows ->
                         requireList(node(op.id)).splice(op.index, op.remove, op.rows)
                 }
             }
             val root = checkNotNull(screen) { "A rendered frame requires a screen" }
+            for (node in nodes.values) {
+                if (node.parent == null)
+                    renderTree(node, node === root, DEFAULT_STYLE, themeChanged)
+            }
             if (
                 previousFocus != null &&
                     !previousFocus.isFocused &&
+                    previousFocus.isShown &&
                     isWithin(previousFocus, root.view)
             ) {
                 previousFocus.requestFocus()
@@ -95,8 +128,9 @@ class NativeViews(
 
     fun clear() {
         requireMainThread()
-        nodes.values.forEach(::close)
+        val obsolete = nodes.values.toList()
         nodes.clear()
+        obsolete.forEach(::close)
         screen?.view?.let(host::removeView)
         screen = null
     }
@@ -111,56 +145,123 @@ class NativeViews(
                 current != null &&
                     current.token === token &&
                     !applying &&
-                    current.view.isEnabled &&
-                    current.view.isShown &&
-                    isMounted(current)
+                    current.state.enabled &&
+                    !current.state.loading &&
+                    current.state.showing
             ) {
                 send(event)
             }
         }
-        val defaultBackground =
+        val widget = makeWidget(kind, id, emit)
+        val background =
             when (kind) {
-                Kind.Screen -> Color.Surface
+                Kind.Screen,
+                Kind.TopAppBar,
+                Kind.BottomNavigation,
+                Kind.Tabs -> Color.Surface
+                Kind.Card -> Color.Raised
                 Kind.Divider -> Color.Outline
                 else -> Color.Transparent
             }
-        val view =
-            when (kind) {
-                Kind.Screen ->
+        val binding =
+            ViewStyle(
+                widget.view,
+                palette,
+                background,
+                defaultTypography = Typography.Body.takeIf { kind == Kind.Text },
+                defaultForeground = Color.Text.takeIf { kind == Kind.Text },
+                defaultRadius = if (kind == Kind.Card) 16 else 0,
+                defaultButtonStyle = kind == Kind.Button,
+            )
+        nodes[id] = Node(id, kind, widget, token, binding, emit)
+    }
+
+    private fun makeWidget(kind: Kind, id: Int, emit: (Event) -> Unit): Widget =
+        when (kind) {
+            Kind.Screen ->
+                containerWidget(
                     NativeLinear(context, LinearLayout.VERTICAL).apply {
-                        setBackgroundColor(palette.get(defaultBackground))
                         isFocusableInTouchMode = true
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
-                Kind.ScrollView -> NativeScroll(context)
-                Kind.Column,
-                Kind.Container -> NativeLinear(context, LinearLayout.VERTICAL)
-                Kind.Row -> NativeLinear(context, LinearLayout.HORIZONTAL)
-                Kind.Stack -> NativeStack(context)
-                Kind.Text ->
-                    TextView(context).apply {
-                        setTextAppearance(MaterialR.style.TextAppearance_Material3_BodyLarge)
-                        setTextColor(palette.get(Color.Text))
-                    }
-                Kind.Button -> MaterialButton(context).apply { minimumHeight = palette.dp(48) }
-                Kind.TextField ->
-                    NativeTextField(context, host, { pending(id) }) { emit(Event.Edit(id, it)) }
-                Kind.Spacer ->
-                    View(context).apply {
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                Kind.Divider ->
-                    View(context).apply {
-                        setBackgroundColor(palette.get(defaultBackground))
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                Kind.VirtualizedList -> VirtualList(context, id, emit)
-                else -> throw IllegalArgumentException("Unsupported native View kind")
+                )
+            Kind.ScrollView -> containerWidget(NativeScroll(context))
+            Kind.Column,
+            Kind.Container,
+            Kind.Card -> containerWidget(NativeLinear(context, LinearLayout.VERTICAL))
+            Kind.Row -> containerWidget(NativeLinear(context, LinearLayout.HORIZONTAL))
+            Kind.Stack,
+            Kind.NavigationStack -> containerWidget(NativeStack(context))
+            Kind.Grid -> containerWidget(NativeGrid(context))
+            Kind.Text -> {
+                val text = TextView(context)
+                Widget(
+                    text,
+                    render = { state ->
+                        if (!state.text.contentEquals(text.text)) text.text = state.text
+                    },
+                )
             }
-        val node = Node(id, kind, view, token, ViewStyle(view, palette, defaultBackground), emit)
-        nodes[id] = node
-        if (kind == Kind.Button) bindClick(node)
-    }
+            Kind.Button -> {
+                val button = NativeButton(context, palette)
+                Widget(button, render = button::render, close = button::close)
+            }
+            Kind.TextField,
+            Kind.PasswordField,
+            Kind.SearchField -> {
+                val field =
+                    NativeTextField(
+                        context,
+                        host,
+                        kind,
+                        { pending(id) },
+                        { emit(Event.Tap(id)) },
+                    ) {
+                        emit(Event.Edit(id, it))
+                    }
+                Widget(
+                    field,
+                    render = { field.render(it, palette) },
+                    close = field::detachListeners,
+                )
+            }
+            Kind.Spacer,
+            Kind.Divider ->
+                Widget(
+                    View(context).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                )
+            Kind.VirtualizedList -> {
+                val list = VirtualList(context, id, emit, palette)
+                Widget(list, close = list::close)
+            }
+            Kind.RichText,
+            Kind.Image,
+            Kind.Icon,
+            Kind.Avatar,
+            Kind.Badge,
+            Kind.IconButton -> contentWidget(context, kind, id, palette, emit)
+            Kind.Checkbox,
+            Kind.Switch,
+            Kind.RadioButton,
+            Kind.Slider,
+            Kind.Dropdown -> inputWidget(context, kind, id, palette, emit)
+            Kind.TopAppBar,
+            Kind.BottomNavigation,
+            Kind.NavigationDrawer,
+            Kind.Tabs -> navigationWidget(context, kind, id, palette, emit)
+            Kind.Dialog,
+            Kind.BottomSheet,
+            Kind.Snackbar,
+            Kind.Tooltip,
+            Kind.ProgressIndicator,
+            Kind.SkeletonLoader,
+            Kind.EmptyState,
+            Kind.ErrorState -> feedbackWidget(context, kind, id, palette, emit)
+        }
+
+    private fun containerWidget(view: ViewGroup): Widget = Widget(view, container = view)
 
     private fun insert(parentId: Int, childId: Int, index: Int) {
         val parent = node(parentId)
@@ -182,6 +283,7 @@ class NativeViews(
         }
         requireTreeDepth(child, depth)
         container.addView(child.view, index, childLayout(parent, child))
+        if (parent.kind == Kind.Grid) parent.layoutDirty = true
         parent.children.add(index, child)
         child.parent = parent
     }
@@ -192,6 +294,7 @@ class NativeViews(
         require(child.parent === parent) { "View is not a child of the given parent" }
         requireContainer(parent).removeView(child.view)
         parent.children.remove(child)
+        if (parent.kind == Kind.Grid) parent.layoutDirty = true
         child.parent = null
     }
 
@@ -204,8 +307,14 @@ class NativeViews(
         val from = parent.children.indexOf(child)
         if (from == index) return
         val container = requireContainer(parent)
-        check(container is Reorderable) { "Container does not support reordering" }
-        container.move(child.view, index)
+        if (container is Reorderable) {
+            container.move(child.view, index)
+        } else {
+            val params = child.view.layoutParams
+            container.removeView(child.view)
+            container.addView(child.view, index, params)
+        }
+        if (parent.kind == Kind.Grid) parent.layoutDirty = true
         parent.children.removeAt(from)
         parent.children.add(index, child)
     }
@@ -234,67 +343,69 @@ class NativeViews(
     }
 
     private fun updateText(id: Int, value: String) {
-        when (val view = node(id).view) {
-            is NativeTextField -> view.updateText(value)
-            is TextView -> if (!value.contentEquals(view.text)) view.text = value
-            else -> throw IllegalArgumentException("View kind does not support text")
+        val node = node(id)
+        require(
+            isTextual(node.kind) ||
+                when (node.kind) {
+                    Kind.Avatar,
+                    Kind.IconButton,
+                    Kind.Dialog,
+                    Kind.BottomSheet,
+                    Kind.Snackbar -> true
+                    else -> false
+                }
+        ) {
+            "View kind does not support text"
         }
+        if (node.state.text == value && node.view !is NativeTextField) return
+        node.state.text = value
+        node.dirty = true
     }
 
     private fun setLabel(id: Int, label: String) {
         val node = node(id)
-        if (node.label == label) return
-        node.label = label
-        when (val view = node.view) {
-            is NativeTextField -> view.setLabels(label, node.hint)
-            else -> view.contentDescription = label.ifEmpty { null }
-        }
+        if (node.state.label == label) return
+        node.state.label = label
+        node.dirty = true
     }
 
     private fun updateProperties(node: Node, properties: List<Property>) {
-        val view = node.view
+        val state = node.state
         for (property in properties) {
             when (property) {
-                is Property.Enabled -> node.enabled = property.value
-                is Property.Clickable -> {
-                    if (node.clickable != property.value) {
-                        node.clickable = property.value
-                        bindClick(node)
-                    }
+                is Property.Enabled -> state.enabled = property.value
+                is Property.Clickable -> state.clickable = property.value
+                is Property.Checked -> {
+                    state.checked = property.value
+                    (node.view as? NativeButton)?.isCheckable = true
                 }
-                is Property.Checked ->
-                    if (view is MaterialButton) {
-                        view.isCheckable = true
-                        view.setToggleCheckedStateOnClick(false)
-                        view.isChecked = property.value
+                is Property.Loading -> state.loading = property.value
+                is Property.Value -> {
+                    if (node.kind == Kind.Grid) {
+                        require(property.value in 0..8) { "Invalid grid column count" }
+                        node.layoutDirty = node.layoutDirty || state.value != property.value
                     }
-                is Property.Loading -> node.loading = property.value
-                is Property.Hint ->
-                    if (view is NativeTextField && node.hint != property.value) {
-                        node.hint = property.value
-                        view.setLabels(node.label, node.hint)
-                    }
-                is Property.Heading -> ViewCompat.setAccessibilityHeading(view, property.value)
+                    state.value = property.value
+                }
+                is Property.Hint -> state.hint = property.value
+                is Property.Icon -> state.icon = property.value
+                is Property.Icons -> state.icons = property.value
+                is Property.Options -> state.options = property.value
+                is Property.Source -> state.source = property.value
+                is Property.Heading -> ViewCompat.setAccessibilityHeading(node.view, property.value)
                 is Property.Live ->
-                    view.accessibilityLiveRegion =
-                        if (property.value) {
-                            View.ACCESSIBILITY_LIVE_REGION_POLITE
-                        } else {
-                            View.ACCESSIBILITY_LIVE_REGION_NONE
-                        }
-                // These properties are consumed by components introduced after the core renderer.
-                is Property.Value,
-                is Property.Icon,
-                is Property.Options,
-                is Property.Source -> Unit
+                    node.view.accessibilityLiveRegion =
+                        if (property.value) View.ACCESSIBILITY_LIVE_REGION_POLITE
+                        else View.ACCESSIBILITY_LIVE_REGION_NONE
             }
         }
-        val enabled = node.enabled && !node.loading
-        if (view.isEnabled != enabled) view.isEnabled = enabled
+        node.dirty = true
     }
 
-    private fun bindClick(node: Node) {
-        val clickable = node.kind == Kind.Button || node.clickable
+    private fun bindClick(node: Node): Boolean {
+        val clickable = node.kind == Kind.Button || (node.state.clickable && supportsTap(node.kind))
+        if (node.ownsTap == clickable) return false
+        node.ownsTap = clickable
         val view = node.view
         view.setOnClickListener(
             if (clickable) View.OnClickListener { node.emit(Event.Tap(node.id)) } else null
@@ -305,31 +416,130 @@ class NativeViews(
                 if (clickable) View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        return true
     }
 
     private fun updateVisibility(node: Node, visible: Boolean) {
-        val visibility = if (visible) View.VISIBLE else View.GONE
-        if (node.view.visibility == visibility) return
-        node.view.visibility = visibility
-        if (!visible) stopAnimation(node)
+        if (node.visible == visible) return
+        node.visible = visible
+        if (node.parent?.kind == Kind.Grid) node.parent?.layoutDirty = true
     }
 
     private fun updateStyle(node: Node, style: Style) {
         val old = node.style
         if (old == style) return
         node.style = style
-        node.styleBinding.apply(old, style)
+        node.dirty = true
+        node.styleDirty = true
         if (
             old.width != style.width ||
                 old.height != style.height ||
                 old.margin != style.margin ||
                 old.weight != style.weight
         ) {
-            val parent = node.parent
-            if (parent != null) node.view.layoutParams = childLayout(parent, node)
+            node.parent?.let { parent ->
+                if (parent.kind == Kind.Grid) parent.layoutDirty = true
+                else node.view.layoutParams = childLayout(parent, node)
+            }
             if (screen === node) node.view.layoutParams = screenLayout(style)
         }
-        if (old.align != style.align && (node.kind == Kind.Stack || node.kind == Kind.Row)) {
+        if (old.align != style.align || old.gap != style.gap) node.layoutDirty = true
+    }
+
+    private fun renderTree(node: Node, parentShowing: Boolean, inherited: Style, theme: Boolean) {
+        val state = node.state
+        val showing = parentShowing && node.visible
+        val visibilityChanged = state.showing != showing
+        state.showing = showing
+        val nativeVisible =
+            node.visible &&
+                (node.parent?.kind != Kind.NavigationStack ||
+                    node.parent?.children?.lastOrNull() === node)
+        val visibility = if (nativeVisible) View.VISIBLE else View.GONE
+        if (node.view.visibility != visibility) node.view.visibility = visibility
+
+        val style = node.style
+        val foreground =
+            if (style.foreground == Color.Inherit) inherited.foreground else style.foreground
+        val typography =
+            if (style.typography == Typography.Inherit) inherited.typography else style.typography
+        val effective =
+            when {
+                style.foreground == foreground && style.typography == typography -> style
+                !node.styleDirty &&
+                    state.style.foreground == foreground &&
+                    state.style.typography == typography -> state.style
+                else -> style.copy(foreground = foreground, typography = typography)
+            }
+        val inheritedChange = effective != state.style
+        state.style = effective
+        if (node.styleDirty) {
+            node.styleBinding.apply(node.appliedStyle, style)
+            if (isTextual(node.kind) && node.view !is TextView && node.view !is NativeTextField) {
+                if (node.appliedStyle.width != style.width) {
+                    node.view.minimumWidth = maxOf(node.minimumWidth, palette.dp(style.width))
+                }
+                if (node.appliedStyle.height != style.height) {
+                    node.view.minimumHeight = maxOf(node.minimumHeight, palette.dp(style.height))
+                }
+            }
+            node.appliedStyle = style
+        }
+
+        val clickChanged = bindClick(node)
+        if (node.dirty || visibilityChanged || inheritedChange || theme) {
+            val enabled = state.enabled && !state.loading
+            if (node.view.isEnabled != enabled) node.view.isEnabled = enabled
+            bindLabel(node)
+            node.widget.render(state)
+        }
+        if (node.styleDirty || inheritedChange || theme || clickChanged) {
+            node.styleBinding.refresh(
+                style,
+                inherited.foreground.takeUnless { it == Color.Inherit } ?: Color.Text,
+                inherited.typography.takeUnless { it == Typography.Inherit } ?: Typography.Body,
+            )
+            if (theme && node.view is VirtualList) (node.view as VirtualList).refreshTheme()
+        }
+        if (!showing || palette.theme.reducedMotion) stopAnimation(node)
+        if (node.layoutDirty) updateChildLayouts(node)
+        if (theme && node.kind == Kind.IconButton && node.parent?.kind != Kind.Grid) {
+            node.parent?.let { node.view.layoutParams = childLayout(it, node) }
+        }
+        node.dirty = false
+        node.styleDirty = false
+        node.layoutDirty = false
+
+        for (child in node.children) {
+            val active = node.kind != Kind.NavigationStack || child === node.children.last()
+            renderTree(child, showing && active, effective, theme)
+        }
+        if (node.kind == Kind.NavigationStack) {
+            val page = node.children.lastOrNull()?.takeIf { it.state.showing }
+            (node.view as NativeStack).showPage(page?.view)
+        }
+    }
+
+    private fun bindLabel(node: Node) {
+        if (!usesCoreLabel(node.kind)) return
+        val label = node.state.label.ifEmpty { null }
+        if (node.kind == Kind.Screen) {
+            ViewCompat.setAccessibilityPaneTitle(node.view, label)
+        } else if (node.view.contentDescription?.toString() != label) {
+            node.view.contentDescription = label
+        }
+    }
+
+    private fun updateChildLayouts(node: Node) {
+        val grid = node.widget.container as? NativeGrid
+        if (grid != null) {
+            grid.position(
+                node.state.value.takeIf { it > 0 } ?: 2,
+                palette.dp(node.style.gap),
+                node.children.map { GridChild(it.view, it.style, it.visible, isTextual(it.kind)) },
+                palette,
+            )
+        } else {
             for (child in node.children) child.view.layoutParams = childLayout(node, child)
         }
     }
@@ -347,15 +557,26 @@ class NativeViews(
     private fun childLayout(parent: Node, child: Node): ViewGroup.MarginLayoutParams {
         val style = child.style
         val row = parent.kind == Kind.Row
-        val weighted = style.weight > 0 && parent.view is LinearLayout
-        val text =
-            child.kind == Kind.Text || child.kind == Kind.Button || child.kind == Kind.TextField
+        val container = parent.widget.container
+        if (container is NativeGrid) return GridLayout.LayoutParams()
+        if (
+            child.kind == Kind.Dialog ||
+                child.kind == Kind.BottomSheet ||
+                child.kind == Kind.Snackbar
+        ) {
+            return if (container is LinearLayout) LinearLayout.LayoutParams(0, 0)
+            else FrameLayout.LayoutParams(0, 0)
+        }
+        val weighted = style.weight > 0 && container is LinearLayout
+        val text = isTextual(child.kind)
+        val fixed =
+            child.kind == Kind.Icon || child.kind == Kind.Avatar || child.kind == Kind.IconButton
         val autoWidth =
             when {
                 child.kind == Kind.Spacer -> 0
                 child.kind == Kind.Divider && row -> palette.dp(1)
                 weighted && row && !text -> 0
-                row -> WRAP_CONTENT
+                row || fixed -> WRAP_CONTENT
                 else -> MATCH_PARENT
             }
         val autoHeight =
@@ -371,12 +592,30 @@ class NativeViews(
             parent.kind == Kind.Screen &&
                 style.height == 0 &&
                 style.weight == 0 &&
-                (child.kind == Kind.ScrollView || child.kind == Kind.VirtualizedList)
-        val width = if (text) autoWidth else sizeOr(style.width, autoWidth)
+                (child.kind == Kind.ScrollView ||
+                    child.kind == Kind.VirtualizedList ||
+                    child.kind == Kind.NavigationDrawer ||
+                    child.kind == Kind.NavigationStack)
+        val touch = child.kind == Kind.IconButton
+        val width =
+            if (text) autoWidth
+            else
+                sizeOr(
+                    if (touch && style.width != 0) maxOf(style.width, palette.theme.controlHeight)
+                    else style.width,
+                    autoWidth,
+                )
         val height =
-            if (fillsScreen) 0 else if (text) autoHeight else sizeOr(style.height, autoHeight)
+            if (fillsScreen) 0
+            else if (text) autoHeight
+            else
+                sizeOr(
+                    if (touch && style.height != 0) maxOf(style.height, palette.theme.controlHeight)
+                    else style.height,
+                    if (parent.kind == Kind.NavigationStack) MATCH_PARENT else autoHeight,
+                )
         val params =
-            if (parent.view is LinearLayout) {
+            if (container is LinearLayout) {
                 LinearLayout.LayoutParams(
                     width,
                     height,
@@ -384,7 +623,7 @@ class NativeViews(
                 )
             } else {
                 val gravity =
-                    if (parent.kind == Kind.Stack) {
+                    if (parent.kind == Kind.Stack || parent.kind == Kind.NavigationStack) {
                         ViewStyle.horizontalGravity(parent.style.align) or
                             ViewStyle.verticalGravity(parent.style.align)
                     } else {
@@ -403,7 +642,7 @@ class NativeViews(
         when (op) {
             is Op.RequestFocus -> {
                 val node = node(op.id)
-                if (isMounted(node)) {
+                if (node.state.showing) {
                     val target = (node.view as? NativeTextField)?.editor ?: node.view
                     target.isFocusableInTouchMode = true
                     target.requestFocus()
@@ -413,22 +652,25 @@ class NativeViews(
                 require(op.position >= 0) { "Invalid scroll position" }
                 val node = node(op.id)
                 when (val view = node.view) {
-                    is NativeScroll -> if (isMounted(node)) view.scrollToOffset(op.position)
-                    is VirtualList -> if (isMounted(node)) view.scrollToPosition(op.position)
+                    is NativeScroll -> if (node.state.showing) view.scrollToOffset(op.position)
+                    is VirtualList -> if (node.state.showing) view.scrollToPosition(op.position)
                     else -> throw IllegalArgumentException("View does not support scrolling")
                 }
             }
             is Op.StartAnimation -> {
                 val node = node(op.id)
-                if (isMounted(node) && node.view.isShown) startAnimation(node, op.motion)
+                if (node.state.showing) startAnimation(node, op.motion)
             }
+            is Op.Platform -> dispatch(op.call)
             else -> error("Expected an effect operation")
         }
     }
 
     private fun startAnimation(node: Node, motion: Motion) {
         stopAnimation(node)
-        if (!ValueAnimator.areAnimatorsEnabled()) return
+        val theme = palette.theme
+        if (theme.reducedMotion || theme.durationMs == 0 || !ValueAnimator.areAnimatorsEnabled())
+            return
         val values =
             when (motion) {
                 Motion.Fade -> arrayOf(PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f))
@@ -448,7 +690,13 @@ class NativeViews(
             }
         node.animation =
             ObjectAnimator.ofPropertyValuesHolder(node.view, *values).apply {
-                duration = 180
+                duration = theme.durationMs.toLong()
+                interpolator =
+                    when (theme.easing) {
+                        Easing.Linear -> LinearInterpolator()
+                        Easing.Standard -> PathInterpolator(0.2f, 0f, 0f, 1f)
+                        Easing.Emphasized -> PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+                    }
                 start()
             }
     }
@@ -464,22 +712,13 @@ class NativeViews(
 
     private fun close(node: Node) {
         stopAnimation(node)
-        node.view.setOnClickListener(null)
-        when (val view = node.view) {
-            is NativeTextField -> view.detachListeners()
-            is VirtualList -> view.close()
-        }
-    }
-
-    private fun isMounted(node: Node): Boolean {
-        var root = node
-        while (root.parent != null) root = checkNotNull(root.parent)
-        return root === screen && root.view.parent === host
+        if (node.ownsTap) node.view.setOnClickListener(null)
+        node.widget.close()
     }
 
     private fun node(id: Int): Node = requireNotNull(nodes[id]) { "Unknown View ID" }
 
-    private interface Reorderable {
+    internal interface Reorderable {
         fun move(view: View, index: Int)
     }
 
@@ -498,6 +737,23 @@ class NativeViews(
     }
 
     private class NativeStack(context: Context) : FrameLayout(context), Reorderable {
+        private var activePage: View? = null
+        private val focusByPage = WeakHashMap<View, WeakReference<View>>()
+
+        fun rememberFocus() {
+            val page = activePage ?: return
+            page.findFocus()?.let { focusByPage[page] = WeakReference(it) }
+        }
+
+        fun showPage(page: View?) {
+            if (activePage === page) return
+            activePage = page
+            if (page != null) {
+                val focus = focusByPage[page]?.get()
+                if (focus != null && focus.isShown && isWithin(focus, page)) focus.requestFocus()
+            }
+        }
+
         override fun move(view: View, index: Int) {
             val params = view.layoutParams
             detachViewFromParent(view)
@@ -539,16 +795,81 @@ class NativeViews(
     }
 
     private companion object {
+        val DEFAULT_STYLE = Style()
+
         fun requireMainThread() {
             check(Looper.myLooper() === Looper.getMainLooper()) { "Views must be edited on main" }
         }
 
         fun requireContainer(node: Node): ViewGroup =
-            when (val view = node.view) {
-                is NativeLinear -> view
-                is NativeStack -> view
-                is NativeScroll -> view
-                else -> throw IllegalArgumentException("View kind does not support children")
+            requireNotNull(node.widget.container) { "View kind does not support children" }
+
+        fun supportsTap(kind: Kind): Boolean =
+            when (kind) {
+                Kind.Screen,
+                Kind.ScrollView,
+                Kind.Column,
+                Kind.Container,
+                Kind.Row,
+                Kind.Stack,
+                Kind.Grid,
+                Kind.Card,
+                Kind.NavigationStack,
+                Kind.Spacer,
+                Kind.Divider,
+                Kind.Text,
+                Kind.RichText,
+                Kind.Image,
+                Kind.Icon,
+                Kind.Avatar,
+                Kind.Badge,
+                Kind.EmptyState,
+                Kind.ErrorState,
+                Kind.ProgressIndicator,
+                Kind.SkeletonLoader,
+                Kind.VirtualizedList -> true
+                else -> false
+            }
+
+        fun usesCoreLabel(kind: Kind): Boolean =
+            when (kind) {
+                Kind.Screen,
+                Kind.ScrollView,
+                Kind.Column,
+                Kind.Container,
+                Kind.Row,
+                Kind.Stack,
+                Kind.Grid,
+                Kind.Card,
+                Kind.NavigationStack,
+                Kind.Spacer,
+                Kind.Divider,
+                Kind.Text,
+                Kind.Button,
+                Kind.VirtualizedList -> true
+                else -> false
+            }
+
+        fun isTextual(kind: Kind): Boolean =
+            when (kind) {
+                Kind.Text,
+                Kind.RichText,
+                Kind.Button,
+                Kind.TextField,
+                Kind.PasswordField,
+                Kind.SearchField,
+                Kind.Checkbox,
+                Kind.Switch,
+                Kind.RadioButton,
+                Kind.Dropdown,
+                Kind.Badge,
+                Kind.Tooltip,
+                Kind.TopAppBar,
+                Kind.BottomNavigation,
+                Kind.Tabs,
+                Kind.EmptyState,
+                Kind.ErrorState -> true
+                else -> false
             }
 
         fun requireList(node: Node): VirtualList =

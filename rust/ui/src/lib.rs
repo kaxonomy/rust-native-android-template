@@ -43,6 +43,8 @@ pub enum Event {
     Toggle(Id, bool),
     Select(Id, u32),
     Dismiss(Id),
+    Appearance(u32, u32),
+    Platform(native_platform::ServiceReply),
 }
 
 impl Event {
@@ -53,7 +55,11 @@ impl Event {
             | Self::Toggle(id, _)
             | Self::Select(id, _)
             | Self::Dismiss(id) => Some(id),
-            Self::Back | Self::Foreground(_) | Self::Link(_) => None,
+            Self::Back
+            | Self::Foreground(_)
+            | Self::Link(_)
+            | Self::Appearance(_, _)
+            | Self::Platform(_) => None,
         }
     }
 }
@@ -230,6 +236,7 @@ pub enum Property {
     Source(String),
     Heading(bool),
     Live(bool),
+    Icons(Vec<String>),
 }
 
 impl Property {
@@ -246,6 +253,7 @@ impl Property {
             Self::Source(_) => 8,
             Self::Heading(_) => 9,
             Self::Live(_) => 10,
+            Self::Icons(_) => 11,
         }
     }
 
@@ -262,6 +270,7 @@ impl Property {
             Self::Source(_) => Self::Source(String::new()),
             Self::Heading(_) => Self::Heading(false),
             Self::Live(_) => Self::Live(false),
+            Self::Icons(_) => Self::Icons(Vec::new()),
         }
     }
 }
@@ -283,6 +292,8 @@ pub enum Op {
     ScrollTo(Id, u32),
     StartAnimation(Id, Motion),
     SpliceRows(Id, u32, u32, Vec<ListRow>),
+    SetTheme(native_design::Theme),
+    Platform(native_platform::ServiceCall),
 }
 
 /// A stable logical identity, independent from transient native presentation state.
@@ -371,10 +382,16 @@ impl Node {
             return false;
         }
         if self.id != id {
+            if self.kind == Kind::NavigationStack {
+                return self
+                    .children
+                    .last()
+                    .is_some_and(|child| child.accepts(event));
+            }
             return self.children.iter().any(|child| child.accepts(event));
         }
         match event {
-            Event::Tap(_) => matches!(self.kind, Kind::Button | Kind::IconButton | Kind::TopAppBar | Kind::Dialog | Kind::Snackbar)
+            Event::Tap(_) => matches!(self.kind, Kind::Button | Kind::IconButton | Kind::TopAppBar | Kind::Dialog | Kind::BottomSheet | Kind::Snackbar | Kind::SearchField)
                 || self.properties.contains(&Property::Clickable(true)),
             Event::Edit(_, _) => matches!(self.kind, Kind::TextField | Kind::PasswordField | Kind::SearchField),
             Event::Toggle(_, _) => matches!(self.kind, Kind::Checkbox | Kind::Switch | Kind::RadioButton),
@@ -386,7 +403,7 @@ impl Node {
                 _ => false,
             },
             Event::Dismiss(_) => matches!(self.kind, Kind::Dialog | Kind::BottomSheet | Kind::Snackbar | Kind::NavigationDrawer),
-            Event::Back | Event::Foreground(_) | Event::Link(_) => true,
+            Event::Back | Event::Foreground(_) | Event::Link(_) | Event::Appearance(_, _) | Event::Platform(_) => true,
         }
     }
 }
@@ -413,5 +430,10 @@ mod dispatch_tests {
         assert!(tree.accepts(&Event::Select(6, 0)));
         assert!(!tree.accepts(&Event::Select(6, 1)));
         assert!(!tree.accepts(&Event::Tap(9000)));
+        let stack = Node::new(1, Kind::NavigationStack)
+            .child(Node::new(2, Kind::Button))
+            .child(Node::new(3, Kind::BottomSheet));
+        assert!(!stack.accepts(&Event::Tap(2)));
+        assert!(stack.accepts(&Event::Tap(3)));
     }
 }

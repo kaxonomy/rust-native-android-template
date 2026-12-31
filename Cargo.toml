@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rust/app", "rust/bridge", "rust/ui"]
+members = ["rust/app", "rust/bridge", "rust/design-system", "rust/platform", "rust/state", "rust/ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,9 @@ publish = false
 
 [workspace.dependencies]
 native-ui = { path = "rust/ui" }
+native-design = { path = "rust/design-system" }
+native-state = { path = "rust/state" }
+native-platform = { path = "rust/platform" }
 jni = "=0.22.5"
 postcard = { version = "=1.2.0", default-features = false, features = ["alloc"] }
 serde = { version = "=1.0.230", features = ["derive"] }

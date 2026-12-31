@@ -21,3 +21,11 @@ Revision numbers order transactions within a mount. A renderer epoch separates A
 ## 005 · Native presentation belongs to Android
 
 Rust defines what the user sees and which events are meaningful. Android handles per-frame motion, focus, IME composition and recycling. Persist only the bounded data needed to restore the user's task. Keep passwords, credentials, platform handles and view objects out of saved state.
+
+## 006 · Opt in at the platform boundary
+
+Use a typed request and ticketed result for a device service. A request must pass wire validation, host policy and the platform's permission check. Compile permission-bearing adapters and manifests together. The standard build requires no network, notification, camera or storage permission. Each app chooses which prompts and external actions it can initiate.
+
+## 007 · Controlled inputs and native gestures
+
+Keep the Android editor alive during patches. Acknowledge controlled values even when Rust rejects an edit, but leave newer edits and active IME composition alone. Native selection, press feedback and back progress stay local. Rust commits state, including tab histories and modal dismissal, once a gesture completes.

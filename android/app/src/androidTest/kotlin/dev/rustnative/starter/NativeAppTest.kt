@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.UiController
 import androidx.test.espresso.ViewAction
 import androidx.test.espresso.accessibility.AccessibilityChecks
@@ -13,6 +14,7 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
@@ -26,6 +28,21 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeAppTest {
+    @Test
+    fun themeAndNavigationSurviveRecreation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitView(withText("Settings"))
+            onView(withText("Settings")).perform(click())
+            awaitView(withText("Light"))
+            onView(withText("Light")).perform(click())
+            awaitView(allOf(withText("Light"), isChecked()))
+            scenario.recreate()
+            awaitView(allOf(withText("Light"), isChecked()))
+            pressBack()
+            awaitView(withText("Increase count"))
+        }
+    }
+
     @Test
     fun counterAndInputSurviveRecreation() {
         AccessibilityChecks.enable()

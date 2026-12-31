@@ -11,7 +11,9 @@ android {
             }
     }
     buildToolsVersion = libs.versions.buildTools.get()
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField("boolean", "ALLOW_NETWORK_IMAGES", (templatePreset == "full").toString())
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -30,6 +32,8 @@ dependencies {
     api(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.drawerlayout)
+    api(project(":platform"))
     implementation(libs.androidx.recyclerview)
     implementation(libs.material)
     if (templatePreset != "minimal") implementation(libs.coil)

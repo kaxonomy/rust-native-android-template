@@ -11,6 +11,7 @@ cargoNdk = "4.1.2"
 activity = "1.13.1"
 appcompat = "1.8.0"
 coil = "3.7.0"
+drawerlayout = "1.2.0"
 espresso = "3.7.0"
 junit = "4.13.2"
 kotlin = "2.5.0"
@@ -24,6 +25,7 @@ testRunner = "1.7.0"
 [libraries]
 androidx-activity = { module = "androidx.activity:activity", version.ref = "activity" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
+androidx-drawerlayout = { module = "androidx.drawerlayout:drawerlayout", version.ref = "drawerlayout" }
 androidx-lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
 androidx-recyclerview = { module = "androidx.recyclerview:recyclerview", version.ref = "recyclerview" }
 androidx-test-espresso-accessibility = { module = "androidx.test.espresso:espresso-accessibility", version.ref = "espresso" }

@@ -1,5 +1,9 @@
 package dev.rustnative.renderer
 
+import dev.rustnative.platform.Outcome
+import dev.rustnative.platform.Service
+import dev.rustnative.platform.ServiceCall
+import dev.rustnative.platform.ServiceReply
 import java.io.ByteArrayOutputStream
 import java.nio.charset.CharacterCodingException
 
@@ -39,6 +43,10 @@ sealed interface Event {
     data class Select(val id: Int, val value: Int) : Event
 
     data class Dismiss(val id: Int) : Event
+
+    data class Appearance(val darkAccent: Int, val lightAccent: Int) : Event
+
+    data class Platform(val reply: ServiceReply) : Event
 }
 
 data class Frame(
@@ -134,6 +142,26 @@ enum class Motion {
     Pulse,
 }
 
+enum class Easing {
+    Standard,
+    Linear,
+    Emphasized,
+}
+
+data class Font(val sizeSp: Int, val weight: Int)
+
+data class Theme(
+    val dark: Boolean,
+    val highContrast: Boolean,
+    val reducedMotion: Boolean,
+    val colors: List<Int>,
+    val fonts: List<Font>,
+    val durationMs: Int,
+    val easing: Easing,
+    val iconSize: Int,
+    val controlHeight: Int,
+)
+
 data class Style(
     val foreground: Color = Color.Inherit,
     val background: Color = Color.Inherit,
@@ -174,6 +202,8 @@ sealed interface Property {
     data class Heading(val value: Boolean) : Property
 
     data class Live(val value: Boolean) : Property
+
+    data class Icons(val value: List<String>) : Property
 }
 
 sealed interface Op {
@@ -207,6 +237,10 @@ sealed interface Op {
 
     data class SpliceRows(val id: Int, val index: Int, val remove: Int, val rows: List<ListRow>) :
         Op
+
+    data class SetTheme(val theme: Theme) : Op
+
+    data class Platform(val call: ServiceCall) : Op
 }
 
 class BridgeException(val code: Int) : Exception("Bridge error $code")
@@ -223,9 +257,13 @@ object Wire {
 
     private const val MAX_FRAME_BYTES = 2 * 1024 * 1024
     private const val MAX_OPERATIONS = 4096
-    private const val PROPERTY_COUNT = 11
+    private const val PROPERTY_COUNT = 12
     private const val MAX_DP = 2048
     private const val MAX_WEIGHT = 100
+    private const val MAX_RGB = 0xffffff
+    private const val MAX_SERVICE_BYTES = 8192
+    private const val THEME_COLOR_COUNT = 11
+    private const val THEME_FONT_COUNT = 7
     private const val REQUEST = 0
     private const val FRAME = 1
     private const val ERROR = 2
@@ -323,6 +361,40 @@ object Wire {
                     writeVarint(7)
                     writePositiveInt(event.id)
                 }
+                is Event.Appearance -> {
+                    if (event.darkAccent !in 0..MAX_RGB || event.lightAccent !in 0..MAX_RGB)
+                        malformed()
+                    writeVarint(8)
+                    writeVarint(event.darkAccent)
+                    writeVarint(event.lightAccent)
+                }
+                is Event.Platform -> {
+                    writeVarint(9)
+                    writeServiceReply(event.reply)
+                }
+            }
+        }
+
+        private fun writeServiceReply(reply: ServiceReply) {
+            writePositiveInt(reply.ticket)
+            when (val outcome = reply.outcome) {
+                Outcome.Done -> writeVarint(0)
+                is Outcome.Flag -> {
+                    writeVarint(1)
+                    writeBool(outcome.value)
+                }
+                is Outcome.Text -> {
+                    writeVarint(2)
+                    writeString(outcome.value)
+                }
+                is Outcome.Bytes -> {
+                    writeVarint(3)
+                    writeBytes(outcome.value, MAX_SERVICE_BYTES)
+                }
+                is Outcome.Failed -> {
+                    writeVarint(4)
+                    writeVarint(outcome.reason.ordinal)
+                }
             }
         }
 
@@ -376,7 +448,7 @@ object Wire {
                 revision = readPositiveInt(),
                 serial = readPositiveInt(),
                 canGoBack = readBool(),
-                snapshot = readSnapshot(),
+                snapshot = readBytes(MAX_SNAPSHOT_BYTES),
                 operations = readOperations(),
             )
 
@@ -398,8 +470,8 @@ object Wire {
 
         private fun readPositiveInt(): Int = readVarint().also { if (it == 0) malformed() }
 
-        private fun readBoundedInt(limit: Int): Int =
-            readVarint().also { if (it > limit) malformed() }
+        private fun readBoundedInt(limit: Int, minimum: Int = 0): Int =
+            readVarint().also { if (it !in minimum..limit) malformed() }
 
         private fun <T : Enum<T>> readEnum(values: List<T>): T =
             values.getOrNull(readVarint()) ?: malformed()
@@ -419,8 +491,8 @@ object Wire {
             malformed()
         }
 
-        private fun readSnapshot(): ByteArray {
-            val end = readFieldEnd(MAX_SNAPSHOT_BYTES)
+        private fun readBytes(limit: Int): ByteArray {
+            val end = readFieldEnd(limit)
             return bytes.copyOfRange(position, end).also { position = end }
         }
 
@@ -444,6 +516,9 @@ object Wire {
             return count
         }
 
+        private fun readExactCount(expected: Int, minElementBytes: Int = 1): Int =
+            readCount(expected, minElementBytes).also { if (it != expected) malformed() }
+
         private fun readOperations(): List<Op> =
             List(readCount(MAX_OPERATIONS, minElementBytes = 2)) { readOperation() }
 
@@ -464,8 +539,35 @@ object Wire {
                 12 -> Op.ScrollTo(readPositiveInt(), readVarint())
                 13 -> Op.StartAnimation(readPositiveInt(), readEnum(Motion.entries))
                 14 -> readSpliceRows()
+                15 -> Op.SetTheme(readTheme())
+                16 -> Op.Platform(readServiceCall())
                 else -> malformed()
             }
+
+        private fun readServiceCall(): ServiceCall {
+            val ticket = readPositiveInt()
+            val service =
+                when (readVarint()) {
+                    0 -> Service.Permission(readString())
+                    1 -> Service.Notify(readString(), readString())
+                    2 -> Service.Clipboard(readString())
+                    3 -> Service.Haptic
+                    4 -> Service.PickFile(readString())
+                    5 -> Service.Camera(readString())
+                    6 -> Service.Share(readString())
+                    7 -> Service.OpenUrl(readString())
+                    8 -> Service.Keyboard(readBool())
+                    9 -> Service.SystemBars(readBool())
+                    10 -> Service.DeviceInfo
+                    11 -> Service.Connectivity
+                    12 -> Service.Background(readString())
+                    13 -> Service.SecurePut(readString(), readBytes(MAX_SERVICE_BYTES))
+                    14 -> Service.SecureGet(readString())
+                    15 -> Service.SecureDelete(readString())
+                    else -> malformed()
+                }
+            return ServiceCall(ticket, service)
+        }
 
         private fun readProperties(): List<Property> {
             val count = readCount(PROPERTY_COUNT, minElementBytes = 2)
@@ -488,12 +590,32 @@ object Wire {
                 4 -> Property.Value(readVarint())
                 5 -> Property.Hint(readString())
                 6 -> Property.Icon(readString())
-                7 -> Property.Options(List(readCount(MAX_OPTIONS)) { readString() })
+                7 -> Property.Options(readOptionStrings())
                 8 -> Property.Source(readString())
                 9 -> Property.Heading(readBool())
                 10 -> Property.Live(readBool())
+                11 -> Property.Icons(readOptionStrings())
                 else -> malformed()
             }
+
+        private fun readOptionStrings(): List<String> =
+            List(readCount(MAX_OPTIONS)) { readString() }
+
+        private fun readTheme(): Theme =
+            Theme(
+                dark = readBool(),
+                highContrast = readBool(),
+                reducedMotion = readBool(),
+                colors = List(readExactCount(THEME_COLOR_COUNT)) { readBoundedInt(MAX_RGB) },
+                fonts =
+                    List(readExactCount(THEME_FONT_COUNT, minElementBytes = 2)) {
+                        Font(readBoundedInt(100, minimum = 8), readBoundedInt(900, minimum = 100))
+                    },
+                durationMs = readBoundedInt(2000),
+                easing = readEnum(Easing.entries),
+                iconSize = readBoundedInt(100, minimum = 8),
+                controlHeight = readBoundedInt(200, minimum = 48),
+            )
 
         private fun readStyle(): Style =
             Style(

@@ -12,12 +12,14 @@ import android.widget.TextView
 import androidx.annotation.MainThread
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.R as MaterialR
-import kotlin.math.roundToInt
 
 @MainThread
-internal class VirtualList(context: Context, id: Int, private val send: (Event) -> Unit) :
-    RecyclerView(context) {
+internal class VirtualList(
+    context: Context,
+    id: Int,
+    private val send: (Event) -> Unit,
+    private val palette: ViewPalette = ViewPalette(context),
+) : RecyclerView(context) {
     private val listId = id
     private val rows = VirtualListRows()
     private val rowAdapter = RowAdapter()
@@ -46,6 +48,15 @@ internal class VirtualList(context: Context, id: Int, private val send: (Event) 
     override fun scrollToPosition(position: Int) {
         require(position >= 0) { "Invalid list scroll position" }
         if (position < rows.size) super.scrollToPosition(position)
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        for (index in 0 until childCount) getChildAt(index).isEnabled = enabled
+    }
+
+    fun refreshTheme() {
+        for (index in 0 until childCount) (getChildAt(index) as RowView).refreshTheme()
     }
 
     fun splice(index: Int, remove: Int, rows: List<ListRow>) {
@@ -80,7 +91,7 @@ internal class VirtualList(context: Context, id: Int, private val send: (Event) 
         override fun getItemViewType(position: Int): Int = ROW_VIEW_TYPE
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowHolder =
-            RowHolder(RowView(parent.context))
+            RowHolder(RowView(parent.context, palette))
 
         override fun onBindViewHolder(holder: RowHolder, position: Int) {
             val row = rows[position]
@@ -97,6 +108,11 @@ internal class VirtualList(context: Context, id: Int, private val send: (Event) 
             }
         }
 
+        override fun onViewAttachedToWindow(holder: RowHolder) {
+            holder.rowView.isEnabled = this@VirtualList.isEnabled
+            holder.rowView.refreshTheme()
+        }
+
         override fun onViewRecycled(holder: RowHolder) {
             holder.rowView.setOnClickListener(null)
         }
@@ -104,9 +120,11 @@ internal class VirtualList(context: Context, id: Int, private val send: (Event) 
 
     private class RowHolder(val rowView: RowView) : ViewHolder(rowView)
 
-    private class RowView(context: Context) : LinearLayout(context) {
+    private class RowView(context: Context, private val palette: ViewPalette) :
+        LinearLayout(context) {
         private val title = TextView(context)
         private val subtitle = TextView(context)
+        private var styledTheme: Theme? = null
 
         init {
             orientation = VERTICAL
@@ -115,42 +133,32 @@ internal class VirtualList(context: Context, id: Int, private val send: (Event) 
             isFocusable = true
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isScreenReaderFocusable = true
 
-            val attributes =
-                context.obtainStyledAttributes(
-                    intArrayOf(
-                        android.R.attr.selectableItemBackground,
-                        MaterialR.attr.colorOnSurface,
-                        MaterialR.attr.colorOnSurfaceVariant,
-                    )
-                )
-            try {
-                background = attributes.getDrawable(0)
-                title.setTextAppearance(MaterialR.style.TextAppearance_Material3_BodyLarge)
-                subtitle.setTextAppearance(MaterialR.style.TextAppearance_Material3_BodyMedium)
-                attributes.getColorStateList(1)?.let(title::setTextColor)
-                attributes.getColorStateList(2)?.let(subtitle::setTextColor)
-            } finally {
-                attributes.recycle()
-            }
-
-            minimumHeight = dp(48)
-            val horizontal = dp(16)
-            val vertical = dp(8)
+            val horizontal = palette.dp(16)
+            val vertical = palette.dp(8)
             setPaddingRelative(horizontal, vertical, horizontal, vertical)
             for (text in listOf(title, subtitle)) {
                 text.isFocusable = false
                 text.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                text.isDuplicateParentStateEnabled = true
                 addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
         }
 
         fun bind(row: ListRow) {
+            refreshTheme()
             title.text = row.title
             subtitle.text = row.subtitle
             subtitle.visibility = if (row.subtitle.isEmpty()) View.GONE else View.VISIBLE
         }
 
-        private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+        fun refreshTheme() {
+            if (styledTheme === palette.theme) return
+            styledTheme = palette.theme
+            minimumHeight = palette.dp(maxOf(64, palette.theme.controlHeight))
+            foreground = palette.ripple(Color.Text)
+            palette.applyText(title, Typography.Body)
+            palette.applyText(subtitle, Typography.Label, Color.Muted)
+        }
     }
 
     private companion object {

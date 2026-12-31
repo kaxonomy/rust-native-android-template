@@ -103,6 +103,7 @@ name = "native-bridge"
 version = "0.1.0"
 dependencies = [
  "jni",
+ "native-design",
  "native-ui",
  "postcard",
  "rust-native-android-template",
@@ -112,9 +113,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-design"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "native-platform"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "native-state"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "native-ui"
 version = "0.1.0"
 dependencies = [
+ "native-design",
+ "native-platform",
  "serde",
  "thiserror",
 ]
@@ -159,6 +184,8 @@ dependencies = [
 name = "rust-native-android-template"
 version = "0.1.0"
 dependencies = [
+ "native-design",
+ "native-state",
  "native-ui",
  "postcard",
  "serde",

@@ -17,6 +17,7 @@ full = ["standard"]
 demo = []
 
 [dependencies]
+native-design.workspace = true
 application = { package = "rust-native-android-template", path = "../app", default-features = false }
 jni.workspace = true
 native-ui.workspace = true

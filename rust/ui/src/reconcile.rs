@@ -181,10 +181,14 @@ fn validate_properties(id: Id, properties: &[Property]) -> Result<(), TreeError>
             Property::Value(value) if *value > i32::MAX as u32 => {
                 return Err(TreeError::PropertyValue(id));
             }
-            Property::Options(options) if options.len() > MAX_OPTIONS => {
+            Property::Options(options) | Property::Icons(options)
+                if options.len() > MAX_OPTIONS =>
+            {
                 return Err(TreeError::PropertyValue(id));
             }
-            Property::Options(options) if options.iter().any(|text| text.len() > MAX_TEXT) => {
+            Property::Options(options) | Property::Icons(options)
+                if options.iter().any(|text| text.len() > MAX_TEXT) =>
+            {
                 return Err(TreeError::TextLength(id));
             }
             Property::Hint(text) | Property::Icon(text) | Property::Source(text)
@@ -322,7 +326,9 @@ fn update_properties(
 fn property_text_bytes(property: &Property) -> usize {
     match property {
         Property::Hint(text) | Property::Icon(text) | Property::Source(text) => text.len(),
-        Property::Options(options) => options.iter().map(String::len).sum(),
+        Property::Options(options) | Property::Icons(options) => {
+            options.iter().map(String::len).sum()
+        }
         _ => 0,
     }
 }

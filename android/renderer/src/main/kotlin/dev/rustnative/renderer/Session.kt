@@ -5,6 +5,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
+import dev.rustnative.platform.Outcome
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
@@ -36,7 +37,6 @@ class NativeSession : ViewModel() {
     override fun onCleared() {
         session.close()
         worker.close()
-        super.onCleared()
     }
 
     private class SessionWorker(private val owner: WeakReference<NativeSession>) {
@@ -356,5 +356,11 @@ private fun textLength(event: Event): Int =
     when (event) {
         is Event.Edit -> event.value.length
         is Event.Link -> event.uri.length
+        is Event.Platform ->
+            when (val value = event.reply.outcome) {
+                is Outcome.Text -> value.value.length
+                is Outcome.Bytes -> value.value.size
+                else -> 0
+            }
         else -> 0
     }

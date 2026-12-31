@@ -1,17 +1,49 @@
+//! App composition. The host provides platform facts, never business decisions.
 #![forbid(unsafe_code)]
 
-use native_ui::{Environment, Event, Id, Kind, MAX_TEXT, Node, Property, Style, Typography};
+use native_design::{Appearance, Mode, Preferences, Theme, radius, space};
+use native_state::Navigation;
+use native_ui::{Environment, Event, Id, Kind, MAX_TEXT, Node, Op, Property, Style, Typography};
 use serde::{Deserialize, Serialize};
 
 const COUNT: Id = 5;
 const INCREASE: Id = 6;
 const FIELD: Id = 7;
 const ECHO: Id = 8;
+const PREFERENCES: Id = 9;
+const LIGHT: Id = 11;
+const BACK: Id = 12;
 
-#[derive(Default, Deserialize, Serialize)]
-pub struct App {
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+enum Route {
+    Home,
+    Settings,
+}
+
+#[derive(Deserialize, Serialize)]
+struct State {
     count: u32,
     text: String,
+    navigation: Navigation<Route>,
+    preferences: Preferences,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            text: String::new(),
+            navigation: Navigation::new(Route::Home, []),
+            preferences: Preferences::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct App {
+    state: State,
+    appearance: Appearance,
+    effects: Vec<Op>,
 }
 
 impl App {
@@ -19,51 +51,115 @@ impl App {
         if saved.is_empty() {
             return Some(Self::default());
         }
-        let (state, rest) = postcard::take_from_bytes::<Self>(saved.strip_prefix(&[1])?).ok()?;
-        (rest.is_empty() && state.text.len() <= MAX_TEXT).then_some(state)
+        let (state, rest) = postcard::take_from_bytes::<State>(saved.strip_prefix(&[1])?).ok()?;
+        (rest.is_empty()
+            && state.text.len() <= MAX_TEXT
+            && state
+                .navigation
+                .validate(&[Route::Home], |route| *route == Route::Settings))
+        .then_some(Self {
+            state,
+            ..Self::default()
+        })
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>, postcard::Error> {
-        postcard::to_allocvec(&(1_u8, self))
+        postcard::to_allocvec(&(1_u8, &self.state))
+    }
+
+    pub fn attach(&mut self, env: &Environment) {
+        self.appearance.night = env.night;
+        self.appearance.high_contrast = env.high_contrast;
+        self.appearance.reduced_motion = env.reduced_motion;
+        if !env.link.is_empty() {
+            self.update(Event::Link(env.link.clone()));
+        }
+    }
+
+    pub fn theme(&self) -> Theme {
+        native_design::resolve(self.state.preferences, self.appearance)
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.state.navigation.can_go_back()
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Op> {
+        std::mem::take(&mut self.effects)
     }
 
     pub fn view(&self, environment: &Environment) -> Node {
         use Kind::*;
-        let body = Node::new(3, Column)
-            .style(Style {
-                gap: 12,
-                ..Style::default()
-            })
-            .children([
-                Node::new(4, Text)
-                    .text(&environment.name)
-                    .property(Property::Heading(true))
-                    .style(Style {
-                        typography: Typography::Title,
-                        ..Style::default()
-                    }),
-                Node::new(COUNT, Text)
-                    .text(self.count.to_string())
-                    .label(format!("Count: {}", self.count))
-                    .property(Property::Live(true)),
-                Node::new(INCREASE, Button).text("Increase count"),
-                Node::new(FIELD, TextField)
-                    .label("Enter a short label")
-                    .text(&self.text),
-                Node::new(ECHO, Text).text(&self.text),
-            ]);
+        let state = &self.state;
+        let body = match *state.navigation.page() {
+            Route::Home => Node::new(3, Column)
+                .style(Style {
+                    gap: space::S,
+                    ..Style::default()
+                })
+                .children([
+                    Node::new(4, Text)
+                        .text(&environment.name)
+                        .property(Property::Heading(true))
+                        .style(Style {
+                            typography: Typography::Title,
+                            ..Style::default()
+                        }),
+                    Node::new(COUNT, Text)
+                        .text(state.count.to_string())
+                        .label(format!("Count: {}", state.count))
+                        .property(Property::Live(true)),
+                    Node::new(INCREASE, Button).text("Increase count"),
+                    Node::new(FIELD, TextField)
+                        .label("Enter a short label")
+                        .text(&state.text),
+                    Node::new(ECHO, Text).text(&state.text),
+                    Node::new(PREFERENCES, Button)
+                        .text("Settings")
+                        .style(Style {
+                            radius: radius::CONTROL,
+                            ..Style::default()
+                        }),
+                ]),
+            Route::Settings => Node::new(10, Column).children([
+                Node::new(BACK, TopAppBar)
+                    .text("Settings")
+                    .label("Navigate up")
+                    .property(Property::Icon("back".into())),
+                Node::new(LIGHT, Switch)
+                    .text("Light")
+                    .property(Property::Checked(state.preferences.mode == Mode::Light)),
+            ]),
+        };
         Node::new(1, Screen)
             .style(Style {
-                padding: 20,
+                padding: space::GUTTER,
                 ..Style::default()
             })
             .child(Node::new(2, ScrollView).child(body))
     }
 
     pub fn update(&mut self, event: Event) -> bool {
+        let state = &mut self.state;
         match event {
-            Event::Tap(INCREASE) => self.count = self.count.saturating_add(1),
-            Event::Edit(FIELD, text) => self.text = text,
+            Event::Tap(INCREASE) if *state.navigation.page() == Route::Home => {
+                state.count = state.count.saturating_add(1)
+            }
+            Event::Edit(FIELD, text) if *state.navigation.page() == Route::Home => {
+                state.text = text
+            }
+            Event::Tap(PREFERENCES) => return state.navigation.push(Route::Settings),
+            Event::Back | Event::Tap(BACK) => return state.navigation.back(),
+            Event::Toggle(LIGHT, light) if *state.navigation.page() == Route::Settings => {
+                state.preferences.mode = if light { Mode::Light } else { Mode::Dark }
+            }
+            Event::Appearance(dark, light) => {
+                self.appearance.dark_accent = dark;
+                self.appearance.light_accent = light;
+            }
+            Event::Link(uri) if uri.ends_with("://open/settings") => {
+                return state.navigation.push(Route::Settings);
+            }
             _ => return false,
         }
         true
@@ -79,9 +175,16 @@ mod tests {
         let mut app = App::default();
         app.update(Event::Tap(INCREASE));
         app.update(Event::Edit(FIELD, "Olá".into()));
-        let restored = App::restore(&app.snapshot().unwrap()).unwrap();
-        assert_eq!(restored.count, 1);
-        assert_eq!(restored.text, "Olá");
+        app.update(Event::Tap(PREFERENCES));
+        assert!(!app.update(Event::Tap(INCREASE)));
+        assert!(!app.update(Event::Edit(FIELD, "stale".into())));
+        app.update(Event::Toggle(LIGHT, true));
+        let mut restored = App::restore(&app.snapshot().unwrap()).unwrap();
+        assert!(!restored.theme().dark);
+        assert!(restored.can_go_back());
+        assert!(restored.update(Event::Back));
+        assert_eq!(restored.state.count, 1);
+        assert_eq!(restored.state.text, "Olá");
         assert!(App::restore(&[9, 1]).is_none());
     }
 }

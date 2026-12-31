@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.widget.FrameLayout
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
@@ -14,24 +15,48 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.rustnative.platform.AndroidServices
+import dev.rustnative.platform.Capability
+import dev.rustnative.platform.ServicePolicy
 import dev.rustnative.renderer.Environment
 import dev.rustnative.renderer.Event
 import dev.rustnative.renderer.NativeSession
 import dev.rustnative.renderer.NativeViews
+import dev.rustnative.renderer.Op
 
 class MainActivity : AppCompatActivity() {
     private val session by viewModels<NativeSession>()
     private lateinit var views: NativeViews
+    private lateinit var host: FrameLayout
+    private lateinit var services: AndroidServices
+    private var reducedMotion = false
     private var failure: AlertDialog? = null
     private val back =
         object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() = session.send(Event.Back)
+            override fun handleOnBackPressed() {
+                restorePreview()
+                session.send(Event.Back)
+            }
+
+            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                if (reducedMotion || !ValueAnimator.areAnimatorsEnabled()) return
+                val scale = 1f - 0.04f * backEvent.progress.coerceIn(0f, 1f)
+                host.scaleX = scale
+                host.scaleY = scale
+            }
+
+            override fun handleOnBackCancelled() = restorePreview()
+
+            private fun restorePreview() {
+                host.scaleX = 1f
+                host.scaleY = 1f
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val host = FrameLayout(this)
+        host = FrameLayout(this)
         setContentView(host)
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             val edges =
@@ -43,7 +68,21 @@ class MainActivity : AppCompatActivity() {
             view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
             insets
         }
-        views = NativeViews(this, host, session::send, session::hasPendingEdit)
+        val enabled = buildSet {
+            if (BuildConfig.DEMO) {
+                add(Capability.Haptic)
+                add(Capability.Share)
+            }
+            if (BuildConfig.DEMO && BuildConfig.MODULES == "full") {
+                add(Capability.Connectivity)
+                add(Capability.DeviceInfo)
+            }
+        }
+        services =
+            AndroidServices(this, ServicePolicy(enabled = enabled)) { reply ->
+                session.send(Event.Platform(reply))
+            }
+        views = NativeViews(this, host, session::send, session::hasPendingEdit, services::dispatch)
         onBackPressedDispatcher.addCallback(this, back)
         val link = if (savedInstanceState == null) incomingLink(intent) else ""
         attach(savedInstanceState?.getByteArray(STATE), link)
@@ -69,11 +108,27 @@ class MainActivity : AppCompatActivity() {
             environment,
             saved,
             { frame ->
+                frame.operations.filterIsInstance<Op.SetTheme>().lastOrNull()?.theme?.let { theme ->
+                    reducedMotion = theme.reducedMotion
+                    host.setBackgroundColor(android.graphics.Color.BLACK or theme.colors.first())
+                    WindowCompat.getInsetsController(window, host).apply {
+                        isAppearanceLightStatusBars = !theme.dark
+                        isAppearanceLightNavigationBars = !theme.dark
+                    }
+                }
                 views.apply(frame)
                 back.isEnabled = frame.canGoBack
             },
             ::showFailure,
         )
+        if (Build.VERSION.SDK_INT >= 31) {
+            session.send(
+                Event.Appearance(
+                    getColor(android.R.color.system_accent1_200) and 0xffffff,
+                    getColor(android.R.color.system_accent1_700) and 0xffffff,
+                )
+            )
+        }
     }
 
     private fun showFailure() {
@@ -118,6 +173,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         session.detach()
+        services.close()
         failure?.dismiss()
         views.clear()
         super.onDestroy()

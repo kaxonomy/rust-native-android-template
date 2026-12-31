@@ -110,7 +110,11 @@ impl Shadow {
                     assert_eq!(view.parent, None);
                     self.root = Some(*id);
                 }
-                Op::RequestFocus(..) | Op::ScrollTo(..) | Op::StartAnimation(..) => {
+                Op::Platform(..)
+                | Op::SetTheme(..)
+                | Op::RequestFocus(..)
+                | Op::ScrollTo(..)
+                | Op::StartAnimation(..) => {
                     panic!("declarations cannot emit native effects")
                 }
             }

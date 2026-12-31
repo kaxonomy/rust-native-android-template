@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="feedback_sheet_theme" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/feedback_sheet_surface</item>
+    </style>
+
+    <!-- The renderer sets the surface from the active Rust palette before showing the sheet. -->
+    <style name="feedback_sheet_surface" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="shapeAppearance">@null</item>
+        <item name="shapeAppearanceOverlay">@null</item>
+        <item name="backgroundTint">@null</item>
+    </style>
+</resources>

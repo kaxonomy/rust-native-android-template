@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+native-design.workspace = true
+native-state.workspace = true
 native-ui.workspace = true
 serde.workspace = true
 postcard.workspace = true

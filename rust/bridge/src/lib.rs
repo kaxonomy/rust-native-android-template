@@ -10,7 +10,8 @@ use jni::{
     jni_mangle,
     objects::{JByteArray, JObject},
 };
-use native_ui::{Environment, Event, Kind, Node, Op, TreeError, reconcile};
+use native_design::Theme;
+use native_ui::{Environment, Event, Kind, Node, Op, Property, TreeError, reconcile};
 use protocol::{Body, Error, Frame, Request};
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ pub struct Session {
     app: Option<App>,
     environment: Environment,
     tree: Option<Node>,
+    theme: Option<Theme>,
     epoch: u32,
     revision: u32,
     serial: u32,
@@ -38,7 +40,7 @@ impl Session {
 
         // Consume the serial before invoking user code. If a patch cannot be encoded,
         // require a new mount rather than dispatching a side effect twice.
-        let mut edits = Vec::new();
+        let mut controls = Vec::new();
         let dirty = match body {
             Body::Mount(env, saved) => {
                 if epoch <= self.epoch {
@@ -53,8 +55,10 @@ impl Session {
                         App::default()
                     }));
                 }
+                self.app.as_mut().ok_or(Error::State)?.attach(&env);
                 self.environment = env;
                 self.tree = None;
+                self.theme = None;
                 true
             }
             Body::Batch(events) => {
@@ -69,10 +73,10 @@ impl Session {
                     if !mounted.accepts(&event) {
                         continue;
                     }
-                    if let Event::Edit(id, _) = event
-                        && !edits.contains(&id)
+                    if let Event::Edit(id, _) | Event::Select(id, _) | Event::Toggle(id, _) = event
+                        && !controls.contains(&id)
                     {
-                        edits.push(id);
+                        controls.push(id);
                     }
                     dirty |= app.update(event);
                 }
@@ -80,7 +84,7 @@ impl Session {
             }
         };
 
-        let app = self.app.as_ref().ok_or(Error::State)?;
+        let app = self.app.as_mut().ok_or(Error::State)?;
         let previous = self.tree.take();
         let next = dirty.then(|| app.view(&self.environment));
         let mut operations = if let Some(tree) = &next {
@@ -98,25 +102,25 @@ impl Session {
         // Even a rejected edit needs an acknowledgment if native composition has
         // advanced beyond the last accepted declaration.
         let tree = next.as_ref().or(previous.as_ref()).ok_or(Error::State)?;
-        for id in edits {
-            if let Some(node) = tree.find(id)
-                && matches!(
-                    node.kind,
-                    Kind::TextField | Kind::SearchField | Kind::PasswordField
-                )
-                && !operations
-                    .iter()
-                    .any(|op| matches!(op, Op::UpdateText(target, _) if *target == id))
-            {
-                operations.push(Op::UpdateText(id, node.text.clone()));
+        for id in controls {
+            if let Some(node) = tree.find(id) {
+                acknowledge_control(node, &mut operations);
             }
         }
+        if dirty {
+            let theme = app.theme();
+            if self.theme.as_ref() != Some(&theme) {
+                operations.insert(0, Op::SetTheme(theme.clone()));
+                self.theme = Some(theme);
+            }
+        }
+        operations.extend(app.take_effects());
         let frame = Frame {
             epoch,
             base,
             revision: base + 1,
             serial,
-            can_go_back: false,
+            can_go_back: app.can_go_back(),
             snapshot: app.snapshot().map_err(|_| Error::State)?,
             operations,
         };
@@ -125,6 +129,28 @@ impl Session {
         self.epoch = epoch;
         self.revision = frame.revision;
         Ok(&self.reply)
+    }
+}
+
+fn acknowledge_control(node: &Node, operations: &mut Vec<Op>) {
+    let id = node.id;
+    let property = match node.kind {
+        Kind::TextField | Kind::SearchField | Kind::PasswordField => {
+            if !operations
+                .iter()
+                .any(|op| matches!(op, Op::UpdateText(target, _) if *target == id))
+            {
+                operations.push(Op::UpdateText(id, node.text.clone()));
+            }
+            return;
+        }
+        Kind::Switch | Kind::Checkbox | Kind::RadioButton => Property::Checked(false),
+        Kind::Slider | Kind::Dropdown | Kind::BottomNavigation | Kind::Tabs => Property::Value(0),
+        _ => return,
+    };
+    if !operations.iter().any(|op| matches!(op, Op::UpdateProperties(target, props) if *target == id && props.iter().any(|p|p.tag()==property.tag()))) {
+        let accepted = node.properties.iter().find(|p|p.tag()==property.tag()).cloned().unwrap_or(property);
+        operations.push(Op::UpdateProperties(id,vec![accepted]));
     }
 }
 

@@ -24,8 +24,8 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 4. Reusable foundations
 
-- [ ] Deliver theme tokens, adaptive native components, scoped reducers, typed navigation and platform requests.
-- [ ] Verify component behavior, back navigation, semantics and layout.
+- [x] Deliver semantic theme tokens, 40 native kinds, typed navigation, state transitions, platform requests and policy-controlled adapters. Run 27 Rust tests and Android unit suites.
+- [x] Exercise native components, overlays, accessibility semantics, theme switching, recreation, system back and Keystore round trips on Android 15. Rerun failing editor and menu cases after corrections. Run Kotlin formatting and lint, including full connectivity and optional notifications.
 
 ## 5. Application infrastructure
 
