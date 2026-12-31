@@ -13,7 +13,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,8 +25,6 @@ import androidx.core.view.children
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
-import com.google.android.material.bottomnavigation.BottomNavigationItemView
-import com.google.android.material.bottomnavigation.BottomNavigationMenuView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigation.NavigationView
@@ -100,7 +97,7 @@ private fun bottomNavigation(
     select: (Int) -> Unit,
 ): Widget {
     val view =
-        ReselectableBottomNavigation(context).apply {
+        BottomNavigationView(context).apply {
             isSaveEnabled = false
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             isItemHorizontalTranslationEnabled = false
@@ -114,6 +111,25 @@ private fun bottomNavigation(
     val destinations = DestinationMenu(context, view.menu)
     var applyingSelection = false
     var interactive = false
+    var reselectionAction: ReselectionAction? = null
+    fun updateReselectionAction(item: View?, title: CharSequence?) {
+        val previous = reselectionAction
+        if (previous?.item === item && previous?.title == title) return
+        previous?.let { ViewCompat.removeAccessibilityAction(it.item, it.id) }
+        reselectionAction =
+            if (item != null && title != null) {
+                // Material removes ACTION_CLICK from the selected item's accessibility node.
+                val actionId =
+                    ViewCompat.addAccessibilityAction(item, title) { target, _ ->
+                        !applyingSelection &&
+                            interactive &&
+                            target.isSelected &&
+                            target.isEnabled &&
+                            target.performClick()
+                    }
+                ReselectionAction(item, title, actionId)
+            } else null
+    }
     view.setOnItemSelectedListener { item ->
         if (!applyingSelection && interactive) select(item.order)
         applyingSelection
@@ -148,38 +164,30 @@ private fun bottomNavigation(
                 applyingSelection = false
             }
             val typography = state.style.typography.orDefault(Typography.Caption)
-            view.menuViewGroup.children.forEach { item ->
+            val items = view.menuViewGroup.children
+            items.forEach { item ->
                 item.minimumHeight = palette.dp(palette.theme.controlHeight)
                 item.forEachText { label ->
                     palette.applyFont(label, typography)
                     label.ellipsize = TextUtils.TruncateAt.END
                 }
             }
+            val selectedItem = items.firstOrNull { it.isSelected && it.isEnabled }
+            updateReselectionAction(
+                selectedItem,
+                selectedItem?.let { view.menu.findItem(it.id)?.title },
+            )
             view.contentDescription = state.label.ifEmpty { null }
         },
         close = {
+            updateReselectionAction(null, null)
             view.setOnItemSelectedListener(null)
             view.setOnItemReselectedListener(null)
         },
     )
 }
 
-private class ReselectableBottomNavigation(context: Context) : BottomNavigationView(context) {
-    override fun createNavigationBarMenuView(context: Context) =
-        object : BottomNavigationMenuView(context) {
-            override fun createNavigationBarItemView(context: Context) =
-                object : BottomNavigationItemView(context) {
-                    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(info)
-                        // Material hides the selected item's click action by default.
-                        if (isSelected && isEnabled) {
-                            info.isClickable = true
-                            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
-                        }
-                    }
-                }
-        }
-}
+private data class ReselectionAction(val item: View, val title: CharSequence, val id: Int)
 
 private fun navigationDrawer(
     context: AppCompatActivity,

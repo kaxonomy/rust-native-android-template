@@ -60,6 +60,9 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 ## 10. Final verification
 
 - [x] Document customization, architecture, upgrades, testing, release, agent recipes and troubleshooting. Verify internal Markdown links and screenshot paths.
-- [ ] Capture real application screenshots and verify example commands.
-- [ ] Clean build, rename with and without demo, generate features, test, build APKs, bundle and symbols.
+- [x] Capture four real Android 15 app screenshots. Verify interactive initialization, Rust examples, feature and component commands, and generated guide links. Confirm a rejected package leaves the checkout untouched.
+- [x] Run all 70 Rust tests, four minimal-bridge tests and 68 Python tests from a clean archive. Verify generated metadata and script suites for all three presets. Confirm a source-only upgrade updates nine framework files and only the framework version in a renamed app's manifest.
+- [x] Address demo-removal safety, disabled descendants, tab reselection, interrupted sharing, retained license pages and cache invalidation. Verify 33 app tests and a Keystore test with the full preset on Android 15.
+- [x] Replace restricted Material overrides caught by clean lint with a public AndroidX accessibility action. Verify renderer lint and both Android 15 navigation tests again.
+- [ ] Check the final archive, generated applications, renamed APKs, bundle, symbols and release signatures.
 - [ ] Review architecture, compatibility and release evidence. List material gaps and any required external settings.

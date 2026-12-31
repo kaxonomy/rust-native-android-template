@@ -1,5 +1,5 @@
 {
-  "android/app/src/androidTest/kotlin/dev/rustnative/starter/NativeAppTest.kt": "164ff97375443f87d646d0f1532fc5a4e1571d9f02779fb7cbbcf8537db906e0",
+  "android/app/src/androidTest/kotlin/dev/rustnative/starter/NativeAppTest.kt": "3c7825744ae367613986c3c454444260e74ef4afa6810770ad9c069d1f1aa293",
   "android/macrobenchmark/src/main/kotlin/dev/rustnative/macrobenchmark/PerformanceListBenchmark.kt": "63439398160309ac108bcf2d84cb059e220e64f0b484f6ceb6fff47aed3e4797",
   "docs/demo/components.png": "ef1fe55b07e3f56ec8766f4f7d2126bbf36b1d6134486914ea132a688d8fb4f0",
   "docs/demo/home.png": "1161445bbe3e2ae58ea0e983dee7b4167bf2a00901cee6c58877fa9926ea895f",

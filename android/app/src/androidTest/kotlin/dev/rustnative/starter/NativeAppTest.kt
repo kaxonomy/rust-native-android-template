@@ -260,8 +260,11 @@ class NativeAppTest {
                 override fun perform(ui: UiController, view: View) {
                     if (accessibilityClick) {
                         val click = AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK
-                        check(click in view.createAccessibilityNodeInfo().actionList)
-                        check(view.performAccessibilityAction(click.id, null))
+                        val action =
+                            view.createAccessibilityNodeInfo().actionList.single {
+                                it.id == click.id || it.label == view.contentDescription
+                            }
+                        check(view.performAccessibilityAction(action.id, null))
                     } else {
                         check(view.performClick()) { "Navigation control rejected click" }
                     }
