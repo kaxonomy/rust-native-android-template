@@ -1,5 +1,5 @@
 //! Exercise the configured HTTP response decoder without opening a connection.
-use native_network::{ClientConfig, NetworkClient, NetworkError};
+use crate::network::{ClientConfig, NetworkClient, NetworkError};
 use serde::Deserialize;
 
 #[derive(Default)]

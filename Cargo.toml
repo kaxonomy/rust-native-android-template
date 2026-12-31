@@ -15,7 +15,6 @@ publish = false
 [workspace.dependencies]
 native-ui = { path = "rust/ui" }
 native-design = { path = "rust/design-system" }
-native-state = { path = "rust/state" }
 native-platform = { path = "rust/platform" }
 native-storage = { path = "rust/storage" }
 native-network = { path = "rust/network" }

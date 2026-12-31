@@ -35,8 +35,8 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 6. Template functionality
 
-- [ ] Implement reversible validation, initialization, demo removal, feature and component generators.
-- [ ] Test presets, invalid inputs, collisions and generated code.
+- [x] Stage and validate changes, recover partial installs, verify demo ownership and move only application namespaces. Generate Rust routes and native component compositions with tests.
+- [x] Run 38 Python tests. Create a blank minimal app and a standard app with the demo in disposable Unicode paths. Generate two features and one component in each. Run Rust formatting, Clippy, app tests and clean debug app/test APK builds. Check the renamed package and label. Launch the blank build on Android 15, increment a generated counter and reopen the route at the retained value.
 
 ## 7. Demonstration application
 

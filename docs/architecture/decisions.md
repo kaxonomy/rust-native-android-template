@@ -39,3 +39,9 @@ Presentation snapshots contain only bounded integers for scroll offsets, stable 
 ## 009 · Optional network and platform costs
 
 Resolve a preset and individual build overrides once in Gradle settings. Forward Rust features to Cargo and select the corresponding Kotlin sources, manifest entries and dependencies. The full client uses Rustls with its supported AWS-LC provider and Mozilla roots. Explicit TLS configuration avoids relying on a separate Java initialization path for a platform verifier. Apps with private trust anchors or an enterprise trust policy must review that choice. The demo's network example decodes bundled data locally. The HTTP tests use a loopback server. No user account, token or external service is needed.
+
+## 010 · Small, reviewable application changes
+
+Use the template manifest for identity and pin the app crate through the bridge's package alias. Keep the Rust package name independent of the stable JNI class and native library name. The initializer asks Cargo to reconcile workspace entries and rejects external dependency changes. A versioned index identifies removable examples by path and content. Stage file changes and original contents in the same filesystem before writing.
+
+Feature generators register a concrete serializable state field per route, with non-overlapping ranges of stable view IDs. App-level navigation can reach these routes from a demo or blank home. Generate reusable compositions in Rust. Extend the wire only when a new native capability is required.

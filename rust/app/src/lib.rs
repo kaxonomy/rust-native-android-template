@@ -1,55 +1,43 @@
-//! App composition. The host provides platform facts, never business decisions.
+//! App-owned composition root. All state transitions run on the bridge worker.
 #![forbid(unsafe_code)]
 
+pub mod components;
+/// Application features can share a single configured client when the module is enabled.
+#[cfg(feature = "network")]
+pub use native_network as network;
+mod features;
 #[cfg(feature = "storage")]
 mod persistence;
-#[cfg(all(feature = "demo", feature = "network"))]
-#[path = "demo/sample.rs"]
-mod sample;
 
+#[cfg(feature = "demo")]
+mod demo;
+#[cfg(not(feature = "demo"))]
+mod starter;
+#[cfg(feature = "demo")]
+use demo as content;
+#[cfg(not(feature = "demo"))]
+use starter as content;
+
+use features::{FeatureId, Features};
+use native_design::{Appearance, Preferences, Theme, space};
+use native_ui::{Environment, Event, Id, Kind, Node, Op, Style};
 #[cfg(feature = "storage")]
 use persistence::Persistence;
-
-use native_design::{Appearance, Mode, Preferences, Theme, radius, space};
-use native_state::Navigation;
-use native_ui::{Environment, Event, Id, Kind, MAX_TEXT, Node, Op, Property, Style, Typography};
 use serde::{Deserialize, Serialize};
 
-const COUNT: Id = 5;
-const INCREASE: Id = 6;
-const FIELD: Id = 7;
-const ECHO: Id = 8;
-const PREFERENCES: Id = 9;
-const LIGHT: Id = 11;
-const BACK: Id = 12;
+const SNAPSHOT_VERSION: u8 = 2;
+const FEATURE_BACK: Id = 60_001;
 #[cfg(feature = "storage")]
-const RETRY: Id = 14;
-#[cfg(all(feature = "demo", feature = "network"))]
-const SAMPLE: Id = 15;
+const RETRY: Id = 60_010;
+#[cfg(feature = "storage")]
+const CONTINUE: Id = 60_011;
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
-enum Route {
-    Home,
-    Settings,
-}
-
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct State {
-    count: u32,
-    text: String,
-    navigation: Navigation<Route>,
+    page: content::Page,
+    feature: Option<FeatureId>,
+    features: Features,
     preferences: Preferences,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            count: 0,
-            text: String::new(),
-            navigation: Navigation::new(Route::Home, []),
-            preferences: Preferences::default(),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -59,10 +47,8 @@ pub struct App {
     effects: Vec<Op>,
     #[cfg(feature = "storage")]
     persistence: Persistence,
-    #[cfg(all(feature = "demo", feature = "network"))]
-    sample: sample::Sample,
-    #[cfg(all(feature = "demo", feature = "network"))]
-    sample_failed: bool,
+    #[cfg(feature = "storage")]
+    notice_dismissed: bool,
 }
 
 impl App {
@@ -70,12 +56,13 @@ impl App {
         if saved.is_empty() {
             return Some(Self::default());
         }
-        let (state, rest) = postcard::take_from_bytes::<State>(saved.strip_prefix(&[1])?).ok()?;
+        let (state, rest) =
+            postcard::take_from_bytes::<State>(saved.strip_prefix(&[SNAPSHOT_VERSION])?).ok()?;
         (rest.is_empty()
-            && state.text.len() <= MAX_TEXT
+            && state.page.valid()
             && state
-                .navigation
-                .validate(&[Route::Home], |route| *route == Route::Settings))
+                .feature
+                .is_none_or(|id| id.is_valid() && state.page.is_home()))
         .then_some(Self {
             state,
             ..Self::default()
@@ -83,7 +70,7 @@ impl App {
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>, postcard::Error> {
-        postcard::to_allocvec(&(1_u8, &self.state))
+        postcard::to_allocvec(&(SNAPSHOT_VERSION, &self.state))
     }
 
     pub fn attach(&mut self, env: &Environment) {
@@ -93,6 +80,7 @@ impl App {
         self.appearance.night = env.night;
         self.appearance.high_contrast = env.high_contrast;
         self.appearance.reduced_motion = env.reduced_motion;
+        self.state.page.attach(env);
         if !env.link.is_empty() {
             self.update(Event::Link(env.link.clone()));
         }
@@ -103,134 +91,110 @@ impl App {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.state.navigation.can_go_back()
+        #[cfg(feature = "storage")]
+        if self.storage_notice().is_some() {
+            return true;
+        }
+        self.state.feature.is_some() || self.state.page.can_go_back()
     }
 
     pub fn take_effects(&mut self) -> Vec<Op> {
         std::mem::take(&mut self.effects)
     }
 
-    pub fn view(&self, environment: &Environment) -> Node {
-        use Kind::*;
-        let state = &self.state;
-        let body = match *state.navigation.page() {
-            Route::Home => Node::new(3, Column)
-                .style(Style {
-                    gap: space::S,
-                    ..Style::default()
-                })
-                .children([
-                    Node::new(4, Text)
-                        .text(&environment.name)
-                        .property(Property::Heading(true))
-                        .style(Style {
-                            typography: Typography::Title,
-                            ..Style::default()
-                        }),
-                    Node::new(COUNT, Text)
-                        .text(state.count.to_string())
-                        .label(format!("Count: {}", state.count))
-                        .property(Property::Live(true)),
-                    Node::new(INCREASE, Button).text("Increase count"),
-                    Node::new(FIELD, TextField)
-                        .label("Enter a short label")
-                        .text(&state.text),
-                    Node::new(ECHO, Text).text(&state.text),
-                    Node::new(PREFERENCES, Button)
-                        .text("Settings")
-                        .style(Style {
-                            radius: radius::CONTROL,
-                            ..Style::default()
-                        }),
-                ]),
-            Route::Settings => Node::new(10, Column).children([
-                Node::new(BACK, TopAppBar)
-                    .text("Settings")
-                    .label("Navigate up")
-                    .property(Property::Icon("back".into())),
-                Node::new(LIGHT, Switch)
-                    .text("Light")
-                    .property(Property::Checked(state.preferences.mode == Mode::Light)),
-            ]),
-        };
-        #[cfg(all(feature = "demo", feature = "network"))]
-        let body = if *state.navigation.page() == Route::Home {
-            body.children([
-                Node::new(SAMPLE, Button).text("Fill sample text"),
-                Node::new(16, ErrorState)
-                    .text("Something went wrong. Try again.")
-                    .visible(self.sample_failed),
-            ])
-        } else {
-            body
-        };
-        #[cfg(feature = "storage")]
-        let body = match self.persistence {
-            Persistence::ReadFailed(_)
-            | Persistence::Open {
+    #[cfg(feature = "storage")]
+    fn storage_notice(&self) -> Option<&'static str> {
+        if self.notice_dismissed {
+            return None;
+        }
+        match self.persistence {
+            Persistence::ReadFailed(_) => Some("Saved settings could not be read"),
+            Persistence::Open {
                 write_failed: true, ..
-            } => {
-                let message = if matches!(self.persistence, Persistence::ReadFailed(_)) {
-                    "Saved settings could not be read"
-                } else {
-                    "Could not save settings on this device."
-                };
-                body.children([
-                    Node::new(13, ErrorState).text(message),
+            } => Some("Could not save settings on this device."),
+            _ => None,
+        }
+    }
+
+    pub fn view(&self, env: &Environment) -> Node {
+        use Kind::*;
+        #[cfg(feature = "storage")]
+        if let Some(message) = self.storage_notice() {
+            return Node::new(60_012, Screen).child(Node::new(60_013, ScrollView).child(
+                Node::new(60_014, Column).style(section()).children([
+                    Node::new(60_015, ErrorState).text(message),
                     Node::new(RETRY, Button).text("Retry"),
-                ])
-            }
-            _ => body,
-        };
-        Node::new(1, Screen)
-            .style(Style {
-                padding: space::GUTTER,
-                ..Style::default()
-            })
-            .child(Node::new(2, ScrollView).child(body))
+                    Node::new(CONTINUE, Button).text("Continue"),
+                ]),
+            ));
+        }
+        if let Some(id) = self.state.feature {
+            return Node::new(60_000, Screen).children([
+                Node::new(FEATURE_BACK, TopAppBar)
+                    .text(id.title())
+                    .label("Navigate up")
+                    .property(native_ui::Property::Icon("back".into())),
+                Node::new(60_002, ScrollView).child(
+                    Node::new(60_003, Column)
+                        .style(section())
+                        .child(self.state.features.view(id)),
+                ),
+            ]);
+        }
+        self.state.page.view(env, &self.state.preferences)
     }
 
     pub fn update(&mut self, event: Event) -> bool {
-        let state = &mut self.state;
-        match event {
-            #[cfg(feature = "storage")]
-            Event::Tap(RETRY) => return self.persistence.retry(&mut state.preferences),
-            #[cfg(all(feature = "demo", feature = "network"))]
-            Event::Tap(SAMPLE) if *state.navigation.page() == Route::Home => {
-                match self.sample.label() {
-                    Ok(label) => {
-                        state.text = label;
-                        self.sample_failed = false;
-                    }
-                    Err(error) => {
-                        tracing::warn!(target: "native_app", reason = %error, "could not load local sample");
-                        self.sample_failed = true;
-                    }
+        #[cfg(feature = "storage")]
+        if self.storage_notice().is_some() {
+            match event {
+                Event::Tap(RETRY) => return self.persistence.retry(&mut self.state.preferences),
+                Event::Tap(CONTINUE) | Event::Back => {
+                    self.notice_dismissed = true;
+                    return true;
                 }
+                _ => return false,
             }
-            Event::Tap(INCREASE) if *state.navigation.page() == Route::Home => {
-                state.count = state.count.saturating_add(1)
-            }
-            Event::Edit(FIELD, text) if *state.navigation.page() == Route::Home => {
-                state.text = text
-            }
-            Event::Tap(PREFERENCES) => return state.navigation.push(Route::Settings),
-            Event::Back | Event::Tap(BACK) => return state.navigation.back(),
-            Event::Toggle(LIGHT, light) if *state.navigation.page() == Route::Settings => {
-                state.preferences.mode = if light { Mode::Light } else { Mode::Dark };
-                #[cfg(feature = "storage")]
-                self.persistence.save(state.preferences);
-            }
-            Event::Appearance(dark, light) => {
-                self.appearance.dark_accent = dark;
-                self.appearance.light_accent = light;
-            }
-            Event::Link(uri) if uri.ends_with("://open/settings") => {
-                return state.navigation.push(Route::Settings);
-            }
-            _ => return false,
         }
-        true
+        if let Event::Appearance(dark, light) = event {
+            self.appearance.dark_accent = dark;
+            self.appearance.light_accent = light;
+            return true;
+        }
+        let state = &mut self.state;
+        if let Some(id) = state.feature {
+            if matches!(event, Event::Back | Event::Tap(FEATURE_BACK)) {
+                state.feature = None;
+                return true;
+            }
+            return state.features.update(id, &event);
+        }
+        if let Event::Tap(id) = event
+            && state.page.is_home()
+            && let Some(feature) = features::find(id)
+        {
+            state.feature = Some(feature);
+            return true;
+        }
+        #[cfg(feature = "storage")]
+        let before = state.preferences;
+        let changed = state
+            .page
+            .update(event, &mut state.preferences, &mut self.effects);
+        #[cfg(feature = "storage")]
+        if state.preferences != before {
+            self.persistence.save(state.preferences);
+            self.notice_dismissed = false;
+        }
+        changed
+    }
+}
+
+fn section() -> Style {
+    Style {
+        padding: space::L,
+        gap: space::M,
+        ..Style::default()
     }
 }
 
@@ -239,20 +203,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_offline_state() {
-        let mut app = App::default();
-        app.update(Event::Tap(INCREASE));
-        app.update(Event::Edit(FIELD, "Olá".into()));
-        app.update(Event::Tap(PREFERENCES));
-        assert!(!app.update(Event::Tap(INCREASE)));
-        assert!(!app.update(Event::Edit(FIELD, "stale".into())));
-        app.update(Event::Toggle(LIGHT, true));
-        let mut restored = App::restore(&app.snapshot().unwrap()).unwrap();
-        assert!(!restored.theme().dark);
-        assert!(restored.can_go_back());
-        assert!(restored.update(Event::Back));
-        assert_eq!(restored.state.count, 1);
-        assert_eq!(restored.state.text, "Olá");
-        assert!(App::restore(&[9, 1]).is_none());
+    fn rejects_unknown_and_partial_snapshots() {
+        let mut saved = App::default().snapshot().unwrap();
+        assert!(App::restore(&saved).is_some());
+        assert!(App::restore(&saved[..saved.len() - 1]).is_none());
+        saved[0] = 255;
+        assert!(App::restore(&saved).is_none());
+    }
+
+    #[test]
+    fn registered_routes_open_update_and_return() {
+        for button in features::links() {
+            let mut app = App::default();
+            assert!(app.update(Event::Tap(button.id)));
+            assert!(app.can_go_back());
+            let saved = app.snapshot().unwrap();
+            let mut restored = App::restore(&saved).unwrap();
+            assert!(restored.update(Event::Back));
+            assert!(!restored.can_go_back());
+        }
     }
 }

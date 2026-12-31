@@ -11,18 +11,18 @@ workspace = true
 
 [features]
 default = ["storage", "demo"]
-storage = ["dep:native-storage", "dep:thiserror"]
-network = ["dep:native-network"]
-demo = []
+storage = ["dep:native-storage", "dep:thiserror", "dep:tracing"]
+network = ["dep:native-network", "dep:tracing"]
+demo = ["dep:native-state"]
 
 [dependencies]
 native-design.workspace = true
 native-network = { workspace = true, optional = true }
 native-platform.workspace = true
-native-state.workspace = true
+native-state = { path = "../state", optional = true }
 native-storage = { workspace = true, optional = true }
 native-ui.workspace = true
 serde.workspace = true
 postcard.workspace = true
-tracing.workspace = true
+tracing = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }

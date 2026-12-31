@@ -1,0 +1,6 @@
+{
+  "android/app/src/androidTest/kotlin/dev/rustnative/starter/NativeAppTest.kt": "9504d452998cbca66a1f381694aecae43e3963e26c0c7e475763370cbcf9617c",
+  "rust/app/src/demo/mod.rs": "18b094de8d2a0af2943ff966eba4f5fd950118cfc07ab7bd8a73b22df68a233f",
+  "rust/app/src/demo/sample.json": "860a91db70e0f3a3994233e9a76e7020e27a3b7ac3fa2de5a003b7d6434de999",
+  "rust/app/src/demo/sample.rs": "676b634eb52082bb87bafa04fcd5c645c00d21d6c1349e5ee598a76564155c1d"
+}
