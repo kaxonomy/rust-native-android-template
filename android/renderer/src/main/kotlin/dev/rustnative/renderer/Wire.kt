@@ -33,6 +33,12 @@ sealed interface Event {
     data class Foreground(val active: Boolean) : Event
 
     data class Link(val uri: String) : Event
+
+    data class Toggle(val id: Int, val checked: Boolean) : Event
+
+    data class Select(val id: Int, val value: Int) : Event
+
+    data class Dismiss(val id: Int) : Event
 }
 
 data class Frame(
@@ -52,6 +58,122 @@ enum class Kind {
     Text,
     Button,
     TextField,
+    Row,
+    Stack,
+    Container,
+    Spacer,
+    Divider,
+    VirtualizedList,
+    Grid,
+    RichText,
+    Image,
+    Icon,
+    Avatar,
+    Badge,
+    Card,
+    IconButton,
+    PasswordField,
+    SearchField,
+    Checkbox,
+    Switch,
+    RadioButton,
+    Slider,
+    Dropdown,
+    TopAppBar,
+    BottomNavigation,
+    NavigationDrawer,
+    Tabs,
+    NavigationStack,
+    Dialog,
+    BottomSheet,
+    Snackbar,
+    Tooltip,
+    ProgressIndicator,
+    SkeletonLoader,
+    EmptyState,
+    ErrorState,
+}
+
+enum class Color {
+    Inherit,
+    Background,
+    Surface,
+    Raised,
+    Subtle,
+    Text,
+    Muted,
+    Outline,
+    Accent,
+    OnAccent,
+    Danger,
+    Success,
+    Transparent,
+}
+
+enum class Typography {
+    Inherit,
+    Display,
+    Title,
+    Section,
+    Body,
+    Label,
+    Caption,
+    Counter,
+}
+
+enum class Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
+enum class Motion {
+    Fade,
+    Slide,
+    Pulse,
+}
+
+data class Style(
+    val foreground: Color = Color.Inherit,
+    val background: Color = Color.Inherit,
+    val typography: Typography = Typography.Inherit,
+    val padding: Int = 0,
+    val gap: Int = 0,
+    val radius: Int = 0,
+    val border: Int = 0,
+    val elevation: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val weight: Int = 0,
+    val align: Align = Align.Start,
+    val margin: Int = 0,
+)
+
+data class ListRow(val key: Int, val title: String, val subtitle: String)
+
+sealed interface Property {
+    data class Enabled(val value: Boolean) : Property
+
+    data class Clickable(val value: Boolean) : Property
+
+    data class Checked(val value: Boolean) : Property
+
+    data class Loading(val value: Boolean) : Property
+
+    data class Value(val value: Int) : Property
+
+    data class Hint(val value: String) : Property
+
+    data class Icon(val value: String) : Property
+
+    data class Options(val value: List<String>) : Property
+
+    data class Source(val value: String) : Property
+
+    data class Heading(val value: Boolean) : Property
+
+    data class Live(val value: Boolean) : Property
 }
 
 sealed interface Op {
@@ -64,6 +186,27 @@ sealed interface Op {
     data class SetLabel(val id: Int, val label: String) : Op
 
     data class ReplaceScreen(val id: Int) : Op
+
+    data class RemoveView(val id: Int) : Op
+
+    data class RemoveChild(val parent: Int, val id: Int) : Op
+
+    data class MoveChild(val parent: Int, val id: Int, val index: Int) : Op
+
+    data class UpdateProperties(val id: Int, val properties: List<Property>) : Op
+
+    data class UpdateVisibility(val id: Int, val visible: Boolean) : Op
+
+    data class UpdateStyle(val id: Int, val style: Style) : Op
+
+    data class RequestFocus(val id: Int) : Op
+
+    data class ScrollTo(val id: Int, val position: Int) : Op
+
+    data class StartAnimation(val id: Int, val motion: Motion) : Op
+
+    data class SpliceRows(val id: Int, val index: Int, val remove: Int, val rows: List<ListRow>) :
+        Op
 }
 
 class BridgeException(val code: Int) : Exception("Bridge error $code")
@@ -73,9 +216,16 @@ object Wire {
     const val MAX_TEXT_BYTES = 8192
     const val MAX_ACTIONS = 64
     const val MAX_SNAPSHOT_BYTES = 48 * 1024
+    const val MAX_NODES = 1024
+    const val MAX_DEPTH = 32
+    const val MAX_ROWS = 20_000
+    const val MAX_OPTIONS = 32
 
-    private const val MAX_FRAME_BYTES = 128 * 1024
+    private const val MAX_FRAME_BYTES = 2 * 1024 * 1024
     private const val MAX_OPERATIONS = 4096
+    private const val PROPERTY_COUNT = 11
+    private const val MAX_DP = 2048
+    private const val MAX_WEIGHT = 100
     private const val REQUEST = 0
     private const val FRAME = 1
     private const val ERROR = 2
@@ -159,6 +309,20 @@ object Wire {
                     writeVarint(4)
                     writeString(event.uri)
                 }
+                is Event.Toggle -> {
+                    writeVarint(5)
+                    writePositiveInt(event.id)
+                    writeBool(event.checked)
+                }
+                is Event.Select -> {
+                    writeVarint(6)
+                    writePositiveInt(event.id)
+                    writeVarint(event.value)
+                }
+                is Event.Dismiss -> {
+                    writeVarint(7)
+                    writePositiveInt(event.id)
+                }
             }
         }
 
@@ -234,6 +398,12 @@ object Wire {
 
         private fun readPositiveInt(): Int = readVarint().also { if (it == 0) malformed() }
 
+        private fun readBoundedInt(limit: Int): Int =
+            readVarint().also { if (it > limit) malformed() }
+
+        private fun <T : Enum<T>> readEnum(values: List<T>): T =
+            values.getOrNull(readVarint()) ?: malformed()
+
         private fun readVarint(): Int {
             var value = 0
             for (shift in 0..28 step 7) {
@@ -264,30 +434,99 @@ object Wire {
         }
 
         private fun readFieldEnd(limit: Int): Int {
-            val size = readVarint()
-            if (size > limit || size > bytes.size - position) malformed()
+            val size = readCount(limit)
             return position + size
         }
 
-        private fun readOperations(): List<Op> {
-            val count = readVarint()
-            if (count > MAX_OPERATIONS || count > bytes.size - position) malformed()
-            return List(count) { readOperation() }
+        private fun readCount(limit: Int, minElementBytes: Int = 1): Int {
+            val count = readBoundedInt(limit)
+            if (count > (bytes.size - position) / minElementBytes) malformed()
+            return count
         }
+
+        private fun readOperations(): List<Op> =
+            List(readCount(MAX_OPERATIONS, minElementBytes = 2)) { readOperation() }
 
         private fun readOperation(): Op =
             when (readVarint()) {
-                0 ->
-                    Op.CreateView(
-                        readPositiveInt(),
-                        Kind.entries.getOrNull(readVarint()) ?: malformed(),
-                    )
+                0 -> Op.CreateView(readPositiveInt(), readEnum(Kind.entries))
                 1 -> Op.InsertChild(readPositiveInt(), readPositiveInt(), readVarint())
                 2 -> Op.UpdateText(readPositiveInt(), readString())
                 3 -> Op.SetLabel(readPositiveInt(), readString())
                 4 -> Op.ReplaceScreen(readPositiveInt())
+                5 -> Op.RemoveView(readPositiveInt())
+                6 -> Op.RemoveChild(readPositiveInt(), readPositiveInt())
+                7 -> Op.MoveChild(readPositiveInt(), readPositiveInt(), readVarint())
+                8 -> Op.UpdateProperties(readPositiveInt(), readProperties())
+                9 -> Op.UpdateVisibility(readPositiveInt(), readBool())
+                10 -> Op.UpdateStyle(readPositiveInt(), readStyle())
+                11 -> Op.RequestFocus(readPositiveInt())
+                12 -> Op.ScrollTo(readPositiveInt(), readVarint())
+                13 -> Op.StartAnimation(readPositiveInt(), readEnum(Motion.entries))
+                14 -> readSpliceRows()
                 else -> malformed()
             }
+
+        private fun readProperties(): List<Property> {
+            val count = readCount(PROPERTY_COUNT, minElementBytes = 2)
+            var seen = 0
+            return List(count) {
+                val tag = readBoundedInt(PROPERTY_COUNT - 1)
+                val bit = 1 shl tag
+                if ((seen and bit) != 0) malformed()
+                seen = seen or bit
+                readProperty(tag)
+            }
+        }
+
+        private fun readProperty(tag: Int): Property =
+            when (tag) {
+                0 -> Property.Enabled(readBool())
+                1 -> Property.Clickable(readBool())
+                2 -> Property.Checked(readBool())
+                3 -> Property.Loading(readBool())
+                4 -> Property.Value(readVarint())
+                5 -> Property.Hint(readString())
+                6 -> Property.Icon(readString())
+                7 -> Property.Options(List(readCount(MAX_OPTIONS)) { readString() })
+                8 -> Property.Source(readString())
+                9 -> Property.Heading(readBool())
+                10 -> Property.Live(readBool())
+                else -> malformed()
+            }
+
+        private fun readStyle(): Style =
+            Style(
+                foreground = readEnum(Color.entries),
+                background = readEnum(Color.entries),
+                typography = readEnum(Typography.entries),
+                padding = readBoundedInt(MAX_DP),
+                gap = readBoundedInt(MAX_DP),
+                radius = readBoundedInt(MAX_DP),
+                border = readBoundedInt(MAX_DP),
+                elevation = readBoundedInt(MAX_DP),
+                width = readBoundedInt(MAX_DP),
+                height = readBoundedInt(MAX_DP),
+                weight = readBoundedInt(MAX_WEIGHT),
+                align = readEnum(Align.entries),
+                margin = readBoundedInt(MAX_DP),
+            )
+
+        private fun readSpliceRows(): Op.SpliceRows {
+            val id = readPositiveInt()
+            val index = readBoundedInt(MAX_ROWS)
+            val remaining = MAX_ROWS - index
+            val remove = readBoundedInt(remaining)
+            val count = readCount(remaining, minElementBytes = 3)
+            val keys = HashSet<Int>(count)
+            val rows =
+                List(count) {
+                    val key = readPositiveInt()
+                    if (!keys.add(key)) malformed()
+                    ListRow(key, readString(), readString())
+                }
+            return Op.SpliceRows(id, index, remove, rows)
+        }
     }
 
     private inline fun <T> strictUtf8(convert: () -> T): T =

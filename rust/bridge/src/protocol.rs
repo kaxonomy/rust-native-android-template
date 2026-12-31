@@ -1,15 +1,12 @@
 //! JNI-independent wire contract. Postcard enum order is part of the ABI.
-use native_ui::{Environment, Event, Op};
+use native_ui::{Environment, Event, MAX_FRAME, MAX_OPERATIONS, MAX_TEXT, Op};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const VERSION: u8 = 1;
 pub const MAX_REQUEST: usize = 128 * 1024;
 pub const MAX_SNAPSHOT: usize = 48 * 1024;
-const MAX_FRAME: usize = 128 * 1024;
-const MAX_TEXT: usize = 8192;
 const MAX_ACTIONS: usize = 64;
-const MAX_OPERATIONS: usize = 4096;
 const HEADER: [u8; 3] = [b'R', b'N', VERSION];
 const REQUEST: u8 = 0;
 const FRAME: u8 = 1;
@@ -46,11 +43,19 @@ pub struct Request {
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Body {
-    Mount(Environment, Vec<u8>),
+    Mount(
+        Environment,
+        #[serde(deserialize_with = "snapshot_bytes")] Vec<u8>,
+    ),
     Batch(Vec<Event>),
 }
 
-#[derive(Debug, Serialize)]
+fn snapshot_bytes<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Vec<u8>, D::Error> {
+    // Deserialize as a borrowed slice so a bogus length cannot reserve memory.
+    <&[u8]>::deserialize(reader).map(<[u8]>::to_vec)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Frame {
     pub epoch: u32,
     pub base: u32,
@@ -76,6 +81,17 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Error> {
         return Err(Error::Incompatible);
     }
     let body = &bytes[4..];
+    // A Vec length prefix can claim many more bytes than the packet contains.
+    // Inspect the batch count before Serde can reserve any events.
+    let ((_, _, _, kind), contents) =
+        postcard::take_from_bytes::<(u32, u32, u32, u32)>(body).map_err(|_| Error::Malformed)?;
+    if kind == 1 {
+        let (count, _) =
+            postcard::take_from_bytes::<u32>(contents).map_err(|_| Error::Malformed)?;
+        if count as usize > MAX_ACTIONS {
+            return Err(Error::Oversized);
+        }
+    }
     let (request, tail) =
         postcard::take_from_bytes::<Request>(body).map_err(|_| Error::Malformed)?;
     if !tail.is_empty()
@@ -106,12 +122,12 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Error> {
             }
         }
         Body::Batch(events) => {
-            if events.len() > MAX_ACTIONS {
-                return Err(Error::Oversized);
-            }
             for event in events {
                 match event {
-                    Event::Tap(n) | Event::Edit(n, _) if !id(*n) => return Err(Error::Malformed),
+                    _ if event.target().is_some_and(|n| !id(n)) => return Err(Error::Malformed),
+                    Event::Select(_, value) if *value > i32::MAX as u32 => {
+                        return Err(Error::Malformed);
+                    }
                     Event::Edit(_, s) | Event::Link(s) if s.len() > MAX_TEXT => {
                         return Err(Error::Oversized);
                     }
@@ -128,12 +144,50 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Error> {
 }
 
 pub fn encode(frame: &Frame) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    encode_into(frame, &mut out)?;
+    Ok(out)
+}
+
+/// Reuse the worker's allocation for small frames. Release large list buffers on the next exchange.
+pub fn encode_into(frame: &Frame, out: &mut Vec<u8>) -> Result<(), Error> {
     if frame.snapshot.len() > MAX_SNAPSHOT || frame.operations.len() > MAX_OPERATIONS {
         return Err(Error::Oversized);
     }
-    let bytes = postcard::to_allocvec(&(HEADER, FRAME, frame)).map_err(|_| Error::State)?;
-    if bytes.len() > MAX_FRAME {
-        return Err(Error::Oversized);
+    out.clear();
+    if out.capacity() > MAX_REQUEST {
+        out.shrink_to(4096);
     }
-    Ok(bytes)
+    postcard::serialize_with_flavor(&(HEADER, FRAME, frame), FrameBuffer(out)).map_err(|error| {
+        match error {
+            postcard::Error::SerializeBufferFull => Error::Oversized,
+            _ => Error::State,
+        }
+    })
+}
+
+struct FrameBuffer<'a>(&'a mut Vec<u8>);
+
+impl postcard::ser_flavors::Flavor for FrameBuffer<'_> {
+    type Output = ();
+
+    fn try_push(&mut self, byte: u8) -> postcard::Result<()> {
+        if self.0.len() == MAX_FRAME {
+            return Err(postcard::Error::SerializeBufferFull);
+        }
+        self.0.push(byte);
+        Ok(())
+    }
+
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        if data.len() > MAX_FRAME - self.0.len() {
+            return Err(postcard::Error::SerializeBufferFull);
+        }
+        self.0.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<()> {
+        Ok(())
+    }
 }

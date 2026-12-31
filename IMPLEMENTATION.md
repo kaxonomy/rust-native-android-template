@@ -19,8 +19,8 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 ## 3. Rendering engine
 
 - [x] Specify the initial binary contract and validate shared Unicode, mount, input and frame fixtures in both languages.
-- [ ] Test keyed reconciliation, batched patch application, stale messages and View reuse.
-- [ ] Exercise virtualized list binding and incremental updates.
+- [x] Test keyed reconciliation, batched patch application, stale messages and View reuse.
+- [x] Verify 10,000 rows, visible View binding, in-place moves, adapter cleanup and JNI replay rejection on Android 15. Run 300 deterministic Rust tree transitions.
 
 ## 4. Reusable foundations
 
