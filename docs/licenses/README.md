@@ -16,11 +16,13 @@ python3 scripts/build/notices.py --check
 python3 -m unittest tests.test_notices
 ```
 
-On a fresh checkout or CI runner, use `--resolve` to populate the caches from the configured repositories. Resolution honors `Cargo.lock` and the app's Gradle release runtime dependency lock. The generator uses Cargo metadata and a Gradle artifact resolution task.
+On a fresh checkout or a runner with a partially restored cache, use `--resolve`. Gradle can resolve a library from cached metadata even when its Maven POM is missing. The generator asks Gradle for the POM of each selected module and any missing parents needed for attribution. It uses the project's configured repositories and honors `Cargo.lock` and the app's Gradle release runtime dependency lock.
 
 ```sh
 python3 scripts/build/notices.py --check --resolve
 ```
+
+After a successful run, repeat with `--check` alone to verify the offline cache. If the generator reports conflicting POMs for one version, inspect the differing files and their sources before regenerating any notices.
 
 On Windows, use `py -3` in place of `python3`.
 

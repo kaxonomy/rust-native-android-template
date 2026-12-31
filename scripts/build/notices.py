@@ -65,20 +65,64 @@ RUST_SUPPLEMENTS = {
 GRADLE_INIT = """
 import groovy.json.JsonOutput
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedArtifactResult
+import org.gradle.api.artifacts.result.UnresolvedComponentResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+
+def pomFiles(query) {
+    query.withArtifacts(MavenModule, MavenPomArtifact).execute().components.collectEntries { component ->
+        if (component instanceof UnresolvedComponentResult) {
+            throw component.failure
+        }
+        def poms = component.getArtifacts(MavenPomArtifact)
+        if (poms.size() != 1) {
+            throw new GradleException("Expected one Maven POM for ${component.id.displayName}")
+        }
+        def pom = poms.iterator().next()
+        if (pom instanceof UnresolvedArtifactResult) {
+            throw pom.failure
+        }
+        [(component.id): pom.file.absolutePath]
+    }
+}
 
 gradle.beforeProject { project ->
     if (project.path == ':app') {
         project.tasks.register('printNoticesRuntimeArtifacts') {
             doLast {
+                def report = new File(System.getProperty('notices.report'))
+                def parent = System.getProperty('notices.parent')
+                if (parent != null) {
+                    def (group, name, version) = parent.split(':')
+                    def query = project.dependencies.createArtifactResolutionQuery().forModule(group, name, version)
+                    def rows = pomFiles(query).collect { id, path ->
+                        [group: id.group, name: id.module, version: id.version, path: path]
+                    }
+                    report.setText(JsonOutput.toJson(rows), 'UTF-8')
+                    return
+                }
                 def runtime = project.configurations.getByName('releaseRuntimeClasspath')
                 def view = runtime.incoming.artifactView {
                     componentFilter { it instanceof ModuleComponentIdentifier }
                 }
-                def rows = view.artifacts.artifacts.collect { artifact ->
-                    def id = artifact.id.componentIdentifier
-                    [group: id.group, name: id.module, version: id.version, path: artifact.file.absolutePath]
+                def artifacts = view.artifacts.artifacts
+                def poms = [:]
+                if (Boolean.getBoolean('notices.resolve')) {
+                    // Gradle module metadata and cached binaries can satisfy runtime resolution without POMs.
+                    def ids = artifacts.collect { it.id.componentIdentifier }.toSet()
+                    def query = project.dependencies.createArtifactResolutionQuery().forComponents(ids)
+                    poms = pomFiles(query)
                 }
-                new File(System.getProperty('notices.report')).setText(JsonOutput.toJson(rows), 'UTF-8')
+                def rows = artifacts.collect { artifact ->
+                    def id = artifact.id.componentIdentifier
+                    def row = [group: id.group, name: id.module, version: id.version, path: artifact.file.absolutePath]
+                    if (poms.containsKey(id)) {
+                        row.pom = poms[id]
+                    }
+                    row
+                }
+                report.setText(JsonOutput.toJson(rows), 'UTF-8')
             }
         }
     }
@@ -205,16 +249,44 @@ def maven_parts(*values):
     return values
 
 
-def maven_info(cache, coordinates, visited=frozenset()):
+def maven_pom_path(value, coordinates):
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"Missing Gradle POM path for {':'.join(coordinates)}")
+    path = Path(value)
+    _, artifact, version = coordinates
+    if (
+        not path.is_absolute()
+        or tuple(path.parts[-5:-2]) != coordinates
+        or path.name != f"{artifact}-{version}.pom"
+    ):
+        raise ValueError(f"Unexpected Gradle POM path for {':'.join(coordinates)}: {path}")
+    return path
+
+
+def maven_info(cache, coordinates, visited=frozenset(), *, poms=(), resolve=False):
     if coordinates in visited or len(visited) >= 12:
         raise ValueError(f"Invalid Maven parent chain for {':'.join(coordinates)}")
     group, artifact, version = coordinates
-    candidates = sorted(cache.joinpath(*coordinates).glob(f"*/{artifact}-{version}.pom"))
-    contents = {path.read_bytes() for path in candidates if path.stat().st_size <= TEXT_LIMIT}
-    if len(contents) != 1 or not candidates or any(path.stat().st_size > TEXT_LIMIT for path in candidates):
-        raise ValueError(f"Expected one unambiguous cached POM for {':'.join(coordinates)}")
-    data = contents.pop()
+    module_cache = cache.joinpath(*coordinates)
+    pattern = f"*/{artifact}-{version}.pom"
+    candidates = set(module_cache.glob(pattern)).union(poms)
+    if not candidates and resolve:
+        pom = resolve_parent_pom(coordinates)
+        candidates = {pom, *module_cache.glob(pattern)}
+    if not candidates:
+        raise ValueError(f"Missing cached Maven POM for {':'.join(coordinates)}")
+    data = None
+    for path in sorted(candidates):
+        with path.open("rb") as pom:
+            contents = pom.read(TEXT_LIMIT + 1)
+        if len(contents) > TEXT_LIMIT:
+            raise ValueError(f"Maven POM exceeds {TEXT_LIMIT} bytes: {path}")
+        if data is not None and data != contents:
+            raise ValueError(f"Conflicting Maven POMs for {':'.join(coordinates)}")
+        data = contents
     project = ET.fromstring(data)
+    if project.tag.rsplit("}", 1)[-1] != "project":
+        raise ValueError(f"Invalid Maven POM for {':'.join(coordinates)}")
     urls = frozenset(
         license.findtext("{*}url", default="").strip()
         for license in project.findall("./{*}licenses/{*}license")
@@ -232,7 +304,7 @@ def maven_info(cache, coordinates, visited=frozenset()):
     parent = project.find("{*}parent")
     if parent is not None and (not urls or not source or not parties):
         parent_id = maven_parts(*(parent.findtext(f"{{*}}{field}") for field in ("groupId", "artifactId", "version")))
-        priors = maven_info(cache, parent_id, visited | {coordinates})
+        priors = maven_info(cache, parent_id, visited | {coordinates}, resolve=resolve)
         urls = urls or priors[0]
         source = source or priors[1]
         parties = parties or priors[2]
@@ -260,10 +332,11 @@ def archive_texts(archive, prefix=""):
                 yield from archive_texts(nested, f"{filename}!/")
 
 
-def android_dependencies(rows, apache):
+def android_dependencies(rows, apache, *, resolve=False):
     if not rows:
         raise ValueError("The Gradle release artifact report is empty")
     artifacts = {}
+    poms = {}
     for row in rows:
         coordinates = maven_parts(row["group"], row["name"], row["version"])
         path = Path(row["path"])
@@ -272,12 +345,16 @@ def android_dependencies(rows, apache):
         if path.suffix not in {".aar", ".jar"}:
             raise ValueError(f"Unsupported Android runtime artifact: {path}")
         artifacts.setdefault(coordinates, set()).add(path)
+        if resolve:
+            poms.setdefault(coordinates, set()).add(maven_pom_path(row.get("pom"), coordinates))
 
     for coordinates, paths in sorted(artifacts.items()):
         caches = {path.parents[4] for path in paths}
         if len(caches) != 1:
             raise ValueError(f"Multiple Gradle module caches for {':'.join(coordinates)}")
-        urls, source, parties, copyrights = maven_info(caches.pop(), coordinates)
+        urls, source, parties, copyrights = maven_info(
+            caches.pop(), coordinates, poms=poms.get(coordinates, ()), resolve=resolve,
+        )
         if not urls or not urls <= APACHE_URLS:
             raise ValueError(f"Review the published Maven license for {':'.join(coordinates)}: {sorted(urls)}")
         texts = [("Published POM license", apache)]
@@ -289,15 +366,24 @@ def android_dependencies(rows, apache):
         yield Dependency("Android library", f"{group}:{name}", version, "Apache-2.0", source, tuple(texts), ", ".join(parties))
 
 
-def resolve_android(*, resolve=False):
+def resolve_parent_pom(coordinates):
+    rows = resolve_android(resolve=True, parent=coordinates)
+    if len(rows) != 1 or maven_parts(rows[0]["group"], rows[0]["name"], rows[0]["version"]) != coordinates:
+        raise ValueError(f"Expected one Gradle POM for {':'.join(coordinates)}")
+    return maven_pom_path(rows[0]["path"], coordinates)
+
+
+def resolve_android(*, resolve=False, parent=None):
     with tempfile.TemporaryDirectory(prefix="android-notices-") as temp:
         init = Path(temp) / "runtime.gradle"
         init.write_text(GRADLE_INIT, encoding="utf-8")
         report = Path(temp) / "artifacts.json"
-        offline = [] if resolve else ["--offline"]
+        options = ["-Dnotices.resolve=true"] if resolve else ["--offline"]
+        if parent is not None:
+            options.append(f"-Dnotices.parent={':'.join(parent)}")
         subprocess.run(
             [
-                dev.gradle_wrapper(), *offline, "--no-configuration-cache",
+                dev.gradle_wrapper(), *options, "--no-configuration-cache",
                 "--console=plain", "--init-script", str(init), f"-Dnotices.report={report}",
                 ":app:printNoticesRuntimeArtifacts", "-Ppreset=full", "-Pstorage=true",
                 "-Pimages=true", "-Pnetwork=true", "-Plinks=true", "-Pnotifications=true",
@@ -395,7 +481,10 @@ def main(argv=None):
             else resolve_android(resolve=args.resolve)
         )
         outputs = render(
-            [*android_dependencies(rows, apache), *rust_dependencies(apache, resolve=args.resolve)],
+            [
+                *android_dependencies(rows, apache, resolve=args.resolve and args.android_artifacts is None),
+                *rust_dependencies(apache, resolve=args.resolve),
+            ],
             apache,
         )
         if args.check:

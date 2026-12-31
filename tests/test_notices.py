@@ -78,6 +78,8 @@ class NoticesTests(unittest.TestCase):
                 command = gradle.call_args.args[0]
                 self.assertEqual(command[0], wrapper)
                 self.assertEqual("--offline" in command, not resolve)
+                self.assertEqual("-Dnotices.resolve=true" in command, resolve)
+                self.assertFalse(any(part.startswith("-Dnotices.parent=") for part in command[1:]))
                 self.assertEqual(
                     [part for part in command[1:] if part.startswith(":")],
                     [":app:printNoticesRuntimeArtifacts"],
@@ -87,6 +89,27 @@ class NoticesTests(unittest.TestCase):
                 self.assertIn("-Pnetwork=true", command)
                 self.assertNotIn("--write-locks", command)
                 self.assertNotIn("--update-locks", command)
+
+    def test_gradle_requests_the_exact_parent_pom(self):
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pom = cache / "example.group" / "parent" / "3" / "hash" / "parent-3.pom"
+        coordinates = ("example.group", "parent", "3")
+
+        def write_report(command, **_):
+            report = next(part.split("=", 1)[1] for part in command[1:] if part.startswith("-Dnotices.report="))
+            Path(report).write_text(
+                json.dumps([{"group": "example.group", "name": "parent", "version": "3", "path": str(pom)}]),
+                encoding="utf-8",
+            )
+
+        with (
+            patch.object(notices.dev, "gradle_wrapper", return_value=cache / "gradlew"),
+            patch.object(notices.dev, "android_environment", return_value={}),
+            patch.object(notices.subprocess, "run", side_effect=write_report) as gradle,
+        ):
+            self.assertEqual(notices.resolve_parent_pom(coordinates), pom)
+            self.assertIn("-Dnotices.parent=example.group:parent:3", gradle.call_args.args[0])
+            self.assertNotIn("--offline", gradle.call_args.args[0])
 
     def test_android_inherits_parent_license_and_preserves_nested_notices(self):
         cache = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="License cache λ ")))
@@ -122,6 +145,62 @@ class NoticesTests(unittest.TestCase):
             dependency.texts,
         )
 
+    def test_online_notices_use_reported_pom_and_resolve_missing_parents(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        coordinates = ("example.group", "library", "9")
+        archive = directory.joinpath("runtime-cache", *coordinates, "artefact", "library-9.aar")
+        archive.parent.mkdir(parents=True)
+        with ZipFile(archive, "w"):
+            pass
+        pom_cache = directory / "pom-cache"
+        child = pom_cache.joinpath(*coordinates, "hash", "library-9.pom")
+        child.parent.mkdir(parents=True)
+        child.write_text(
+            "<project><parent><groupId>example.group</groupId><artifactId>parent</artifactId>"
+            "<version>3</version></parent></project>",
+            encoding="utf-8",
+        )
+        parent_id = ("example.group", "parent", "3")
+        parent = pom_cache.joinpath(*parent_id, "hash", "parent-3.pom")
+        parent.parent.mkdir(parents=True)
+        parent.write_text(
+            "<project><organization><name>Example Authors</name></organization>"
+            "<licenses><license><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>"
+            "</license></licenses></project>",
+            encoding="utf-8",
+        )
+        rows = [{"group": "example.group", "name": "library", "version": "9", "path": str(archive), "pom": str(child)}]
+
+        with patch.object(notices, "resolve_parent_pom", return_value=parent) as resolve_parent:
+            with self.assertRaisesRegex(ValueError, "Missing cached Maven POM for example.group:library:9"):
+                list(notices.android_dependencies(rows, self.apache))
+            resolve_parent.assert_not_called()
+            dependency, = notices.android_dependencies(rows, self.apache, resolve=True)
+            resolve_parent.assert_called_once_with(parent_id)
+        self.assertEqual(dependency.display, "example.group:library 9 — Apache-2.0")
+        self.assertEqual(dependency.attribution, "Example Authors")
+
+    def test_maven_pom_rejects_conflicting_oversized_and_malformed_data(self):
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        coordinates = ("example.group", "library", "9")
+        cached = cache.joinpath(*coordinates, "hash", "library-9.pom")
+        resolved = cache.joinpath(*coordinates, "another-hash", "library-9.pom")
+        for path in (cached, resolved):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"<project/>")
+        notices.maven_info(cache, coordinates, poms=[resolved])
+
+        for cached_content, resolved_content, message in (
+            (b"<project/>", b"<project><url>https://example.com/</url></project>", "Conflicting Maven POMs"),
+            (b"<project/>", b"x" * (notices.TEXT_LIMIT + 1), "Maven POM exceeds"),
+            (b"<invalid/>", b"<invalid/>", "Invalid Maven POM"),
+        ):
+            with self.subTest(message=message):
+                cached.write_bytes(cached_content)
+                resolved.write_bytes(resolved_content)
+                with self.assertRaisesRegex(ValueError, message):
+                    notices.maven_info(cache, coordinates, poms=[resolved], resolve=True)
+
     def test_apache_dedup_preserves_attribution(self):
         original = self.apache.replace("Copyright [yyyy] [name of copyright owner]", "Copyright 2026 Example Authors")
         dependency = notices.Dependency(
@@ -155,7 +234,7 @@ class NoticesTests(unittest.TestCase):
                 self.subTest(options=options),
                 patch.object(notices, "NOTICES", destination),
                 patch.object(notices, "resolve_android", return_value=[]) as gradle,
-                patch.object(notices, "android_dependencies", return_value=[]),
+                patch.object(notices, "android_dependencies", return_value=[]) as android,
                 patch.object(notices, "rust_dependencies", return_value=[]) as cargo,
                 contextlib.redirect_stderr(io.StringIO()) as error,
             ):
@@ -166,6 +245,7 @@ class NoticesTests(unittest.TestCase):
                 self.assertEqual((destination / "inventory.txt").read_text(encoding="utf-8"), "Previous inventory\n")
                 self.assertFalse((destination / "THIRD-PARTY-NOTICES.txt").exists())
                 cargo.assert_called_once_with(self.apache, resolve=resolve)
+                android.assert_called_once_with([], self.apache, resolve=resolve and not reuse_report)
                 if reuse_report:
                     gradle.assert_not_called()
                 else:
