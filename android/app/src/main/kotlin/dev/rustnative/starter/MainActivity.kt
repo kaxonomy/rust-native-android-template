@@ -1,0 +1,129 @@
+package dev.rustnative.starter
+
+import android.animation.ValueAnimator
+import android.app.UiModeManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import dev.rustnative.renderer.Environment
+import dev.rustnative.renderer.Event
+import dev.rustnative.renderer.NativeSession
+import dev.rustnative.renderer.NativeViews
+
+class MainActivity : AppCompatActivity() {
+    private val session by viewModels<NativeSession>()
+    private lateinit var views: NativeViews
+    private var failure: AlertDialog? = null
+    private val back =
+        object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = session.send(Event.Back)
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val host = FrameLayout(this)
+        setContentView(host)
+        ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
+            val edges =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime()
+                )
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+            insets
+        }
+        views = NativeViews(this, host, session::send, session::hasPendingEdit)
+        onBackPressedDispatcher.addCallback(this, back)
+        val link = if (savedInstanceState == null) incomingLink(intent) else ""
+        attach(savedInstanceState?.getByteArray(STATE), link)
+    }
+
+    private fun attach(saved: ByteArray?, link: String) {
+        val config = resources.configuration
+        val environment =
+            Environment(
+                getString(R.string.app_name),
+                applicationInfo.dataDir + "/files",
+                config.locales[0].toLanguageTag(),
+                (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES,
+                Build.VERSION.SDK_INT >= 34 &&
+                    getSystemService(UiModeManager::class.java).contrast > 0f,
+                !ValueAnimator.areAnimatorsEnabled(),
+                BuildConfig.VERSION_NAME,
+                BuildConfig.MODULES,
+                link,
+            )
+        session.attach(
+            environment,
+            saved,
+            { frame ->
+                views.apply(frame)
+                back.isEnabled = frame.canGoBack
+            },
+            ::showFailure,
+        )
+    }
+
+    private fun showFailure() {
+        views.clear()
+        back.isEnabled = false
+        if (isFinishing || isDestroyed || failure?.isShowing == true) return
+        failure =
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.startup_failed, getString(R.string.app_name)))
+                .setPositiveButton(R.string.retry) { _, _ -> attach(null, "") }
+                .setNegativeButton(R.string.close) { _, _ -> finish() }
+                .setCancelable(false)
+                .show()
+    }
+
+    private fun incomingLink(intent: Intent): String {
+        if (BuildConfig.MODULES != "full" || intent.action != Intent.ACTION_VIEW) return ""
+        val uri = intent.data ?: return ""
+        if (uri.scheme != packageName || uri.encodedAuthority != "open") return ""
+        return uri.toString().takeIf { it.length <= 2048 }.orEmpty()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        incomingLink(intent).takeIf { it.isNotEmpty() }?.let { session.send(Event.Link(it)) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        session.send(Event.Foreground(true))
+    }
+
+    override fun onStop() {
+        session.send(Event.Foreground(false))
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putByteArray(STATE, session.snapshot)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        session.detach()
+        failure?.dismiss()
+        views.clear()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val STATE = "native.snapshot"
+    }
+}

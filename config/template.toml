@@ -1,0 +1,14 @@
+# Application identity. Use scripts/template/init.py when creating an app.
+project = "rust-native-android-template"
+package = "dev.rustnative.starter"
+name = "Native Kit"
+author = "kaxonomy"
+version = "0.1.0"
+version_code = 1
+preset = "standard"
+demo = true
+
+[template]
+original = "0.1.0"
+framework = "0.1.0"
+initialized = ""

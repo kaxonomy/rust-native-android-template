@@ -1,0 +1,5 @@
+<resources>
+    <string name="startup_failed">No se pudo iniciar %1$s</string>
+    <string name="retry">Reintentar</string>
+    <string name="close">Cerrar</string>
+</resources>

@@ -1,0 +1,23 @@
+# Architecture decisions
+
+## 001 · One owner per session
+
+A retained Android ViewModel schedules all JNI work on one serial worker. Rust keeps the session on that thread. No native pointers, global Activity references, callbacks into a destroyed window or locks across asynchronous calls are needed. The UI thread posts events and applies decoded batches. A recreated renderer requests a fresh mount. Rust supplies a bounded restoration snapshot for process death.
+
+## 002 · Stable framework identity
+
+The application package and crate are customizable. The renderer, platform package and native library keep fixed names and own the JNI binding. App renames therefore leave the ABI intact. Keep the package name of the bridge class through R8.
+
+## 003 · One installable artifact
+
+Gradle selects the ABI, profile and modules and asks Cargo to build sources. The wrapper and Cargo lock pin the build. A Kotlin app and the matching Rust library ship together, so a binary protocol mismatch is an error. Never interpret an incompatible payload as a valid update.
+
+## 004 · Bounded request and reply
+
+Use a copied byte array each way, with a versioned Postcard envelope. The sender retains no reference after the call. This avoids unsafe cross-language lifetimes and allows a JVM worker to decode an entire transaction before posting it. The main thread admits one transaction at a time. Only merge adjacent edits to the same field. An intervening click must observe the earlier edit.
+
+Revision numbers order transactions within a mount. A renderer epoch separates Activity instances. A stale reply must never touch a new Activity. A failed patch requires a fresh mount, since later incremental patches depend on it.
+
+## 005 · Native presentation belongs to Android
+
+Rust defines what the user sees and which events are meaningful. Android handles per-frame motion, focus, IME composition and recycling. Persist only the bounded data needed to restore the user's task. Keep passwords, credentials, platform handles and view objects out of saved state.

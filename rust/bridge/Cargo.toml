@@ -1,0 +1,29 @@
+[package]
+name = "native-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["standard", "demo"]
+minimal = []
+standard = ["minimal"]
+full = ["standard"]
+demo = []
+
+[dependencies]
+application = { package = "rust-native-android-template", path = "../app", default-features = false }
+jni.workspace = true
+native-ui.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

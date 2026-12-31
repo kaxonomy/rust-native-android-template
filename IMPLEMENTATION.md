@@ -1,0 +1,61 @@
+# Implementation checklist
+
+Each gate records executed evidence. Keep unresolved checks open. See [architecture decisions](docs/architecture/decisions.md) for design rationale.
+
+## 1. Foundation
+
+- [x] Inspect repository, license, toolchains, local Android devices and available SDKs.
+- [x] Install pinned Rust, all three Android targets, cargo-ndk, Android 37 platform, build tools and NDK.
+- [x] Configure Cargo workspace, Kotlin DSL, wrapper, lockfiles, agent rules and developer commands.
+- [x] Compile native libraries for all requested ABIs. Verified JNI symbol and 16 KiB ELF segment alignment on both 64-bit targets. Called protocol v1 from a host JVM.
+- [x] Run setup, doctor and the developer-command tests on Linux. Confirm wrapper SHA-256 against the Gradle distribution service.
+- [x] Compile and package the x86_64 debug APK from source via Gradle using compile SDK 37.2 and Kotlin 2.5.0.
+
+## 2. Architecture proof
+
+- [x] Exchange typed messages over JNI on a dedicated worker. Render a counter, input and native scroll surface.
+- [x] Verify Android launch and Activity recreation with Espresso on Android 15 x86_64. Verify rapid edits and recovery in worker tests. Verify native error replies and worker reset on a host JVM.
+
+## 3. Rendering engine
+
+- [x] Specify the initial binary contract and validate shared Unicode, mount, input and frame fixtures in both languages.
+- [ ] Test keyed reconciliation, batched patch application, stale messages and View reuse.
+- [ ] Exercise virtualized list binding and incremental updates.
+
+## 4. Reusable foundations
+
+- [ ] Deliver theme tokens, adaptive native components, scoped reducers, typed navigation and platform requests.
+- [ ] Verify component behavior, back navigation, semantics and layout.
+
+## 5. Application infrastructure
+
+- [ ] Test optional networking with offline fixtures, cancellation and safe retries.
+- [ ] Verify SQLite repositories, migrations, preference persistence and cache expiry.
+- [ ] Check error reporting, safe logging and optional dependency boundaries.
+
+## 6. Template functionality
+
+- [ ] Implement reversible validation, initialization, demo removal, feature and component generators.
+- [ ] Test presets, invalid inputs, collisions and generated code.
+
+## 7. Demonstration application
+
+- [ ] Complete Home, Components, Performance, Settings and About. Check offline behavior and blank starter.
+- [ ] Verify 10,000 rows, incremental filtering, theme switching and accessible interaction on Android.
+
+## 8. Quality assurance
+
+- [ ] Run Rust, Python, Kotlin, lint, native, Espresso, bridge, accessibility and lifecycle checks.
+- [ ] Measure host performance, startup, scrolling, memory, JNI and release size. Record environment and comparison procedure.
+
+## 9. GitHub integration
+
+- [ ] Add verified pinned CI, emulator, release and dependency workflows, templates and license checks.
+- [ ] Validate workflow definitions locally. Record any unexecuted remote checks.
+
+## 10. Final verification
+
+- [ ] Document customization, architecture, upgrades, testing, release, agent recipes and troubleshooting.
+- [ ] Capture real application screenshots and verify example commands.
+- [ ] Clean build, rename with and without demo, generate features, test, build APKs, bundle and symbols.
+- [ ] Review architecture, compatibility and release evidence. List material gaps and any required external settings.
