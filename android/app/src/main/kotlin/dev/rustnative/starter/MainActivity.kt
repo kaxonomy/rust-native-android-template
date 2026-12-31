@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
             if (BuildConfig.DEMO) {
                 add(Capability.Haptic)
                 add(Capability.Share)
+                add(Capability.Keyboard)
             }
             if (BuildConfig.DEMO && BuildConfig.NETWORK) {
                 add(Capability.Connectivity)
@@ -102,7 +103,7 @@ class MainActivity : AppCompatActivity() {
                 Build.VERSION.SDK_INT >= 34 &&
                     getSystemService(UiModeManager::class.java).contrast > 0f,
                 !ValueAnimator.areAnimatorsEnabled(),
-                BuildConfig.VERSION_NAME,
+                "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.BUILD_TYPE}",
                 BuildConfig.MODULES,
                 link,
             )
@@ -154,7 +155,10 @@ class MainActivity : AppCompatActivity() {
         if (!BuildConfig.LINKS || intent.action != Intent.ACTION_VIEW) return ""
         val uri = intent.data ?: return ""
         if (uri.scheme != packageName || uri.encodedAuthority != "open") return ""
-        return uri.toString().takeIf { it.length <= 2048 }.orEmpty()
+        if (uri.query != null || uri.fragment != null) return ""
+        return uri.encodedPath
+            ?.takeIf { it.length <= 512 && it.all { c -> c == '/' || c in 'a'..'z' } }
+            .orEmpty()
     }
 
     override fun onNewIntent(intent: Intent) {

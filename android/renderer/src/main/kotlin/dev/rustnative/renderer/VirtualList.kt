@@ -133,7 +133,7 @@ internal class VirtualList(
             isFocusable = true
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isScreenReaderFocusable = true
 
-            val horizontal = palette.dp(16)
+            val horizontal = palette.dp(4)
             val vertical = palette.dp(8)
             setPaddingRelative(horizontal, vertical, horizontal, vertical)
             for (text in listOf(title, subtitle)) {

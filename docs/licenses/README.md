@@ -1,0 +1,28 @@
+# Third-party licenses
+
+The About screen reads [the offline inventory](inventory.txt). [Third-party notices](THIRD-PARTY-NOTICES.txt) contains the upstream attributions, license terms, and notices associated with those entries. Keep this file with release distributions.
+
+The inventory covers dependency inputs for all template presets and module overrides across the three supported Android ABIs. Gradle supplies the external AARs and JARs resolved by `releaseRuntimeClasspath` when all modules are enabled. The generator reads their cached Maven POMs, including inherited license declarations, and extracts license and notice files from the archives and embedded JARs. Gradle platforms and variant redirects without resolved artifacts are omitted.
+
+Rust entries come from the normal dependency closure of the bridge with storage, network, and demo features enabled. Cargo resolves each Android target separately against `Cargo.lock`. The inventory includes native code bundled with dependencies, including SQLite and the license notices shipped with AWS-LC and ring. It excludes development and build-only dependencies and procedural macros. Actual packaged code varies with the selected preset, target, linking, and R8 shrinking.
+
+## Refresh or verify
+
+Set up the pinned toolchains and resolve the full preset's dependencies before using the generator. Both Cargo metadata and Gradle's artifact task run offline against local caches.
+
+```sh
+python3 scripts/build/notices.py
+python3 scripts/build/notices.py --check
+python3 -m unittest tests.test_notices
+```
+
+The check compares both generated files byte for byte and rejects unreviewed declared license terms. Review changes to dependency licenses and bundled notices before updating the allowlist or Maven license mapping in [the generator](../../scripts/build/notices.py). For a customized app, review its release artifact and include notices for any dependencies, code, and assets added outside these dependency graphs.
+
+## Supplemental upstream files
+
+The Android Maven artifacts use [the Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0.txt). The generator shares that text across matching copies and preserves upstream copyright statements. Some dependencies carry their own license variants and attribution, which appear in the notices.
+
+The jni 0.22.5 and rustls-platform-verifier-android 0.2.0 crate archives omit license files. The shared Apache license and these exact upstream MIT texts cover those entries.
+
+- [jni 0.22.5 MIT license](https://raw.githubusercontent.com/jni-rs/jni-rs/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-MIT)
+- [rustls-platform-verifier-android 0.2.0 MIT license](https://raw.githubusercontent.com/rustls/rustls-platform-verifier/252e25161a91af476cbea620e29d277592d27ec7/LICENSE-MIT)

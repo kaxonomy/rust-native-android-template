@@ -131,6 +131,7 @@ val repository = layout.projectDirectory.dir("../..")
 val rustInputs =
     fileTree(repository) {
         include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**", "rust/**")
+        include("LICENSE", "NOTICE", "docs/licenses/*.txt")
         exclude("rust/**/target/**")
     }
 val rustEnvironment =

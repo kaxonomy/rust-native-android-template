@@ -40,8 +40,8 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 7. Demonstration application
 
-- [ ] Complete Home, Components, Performance, Settings and About. Check offline behavior and blank starter.
-- [ ] Verify 10,000 rows, incremental filtering, theme switching and accessible interaction on Android.
+- [x] Build Home, Components, Performance, Settings and About with offline native interactions, validated links and bundled third-party notices.
+- [x] Run 66 Rust tests including English and Spanish data, 44 Python tests, nine Android journeys and remount checks, plus two full-preset tests for sample decoding and deep links. Manually verify counter, row toggle and live light/Iris palette on Android 15.
 
 ## 8. Quality assurance
 

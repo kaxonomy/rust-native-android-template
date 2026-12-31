@@ -1,0 +1,132 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from scripts.build import notices
+
+
+class NoticesTests(unittest.TestCase):
+    def setUp(self):
+        self.apache = notices.read_text(notices.NOTICES / "sources" / "Apache-2.0.txt")
+
+    def test_cargo_runtime_graph_skips_test_build_and_proc_macro_edges(self):
+        def package(name, kind="lib"):
+            return {"id": name, "name": name, "targets": [{"kind": [kind]}]}
+
+        def edge(name, kind=None):
+            return {"pkg": name, "dep_kinds": [{"kind": kind}]}
+
+        def node(name, *deps):
+            return {"id": name, "deps": list(deps)}
+
+        root = "native-bridge"
+        metadata = {
+            "workspace_members": [root, "app"],
+            "packages": [
+                package(root), package("app"), package("android"), package("macro", "proc-macro"),
+                package("macro-helper"), package("dev"), package("build"),
+            ],
+            "resolve": {
+                "root": root,
+                "nodes": [
+                    node(root, edge("app"), edge("dev", "dev"), edge("build", "build")),
+                    node("app", edge("android"), edge("macro")),
+                    node("macro", edge("macro-helper")), node("android"),
+                ],
+            },
+        }
+        self.assertEqual([item["id"] for item in notices.runtime_crates(metadata)], ["android"])
+
+    def test_android_inherits_parent_license_and_preserves_nested_notices(self):
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="License test ")))
+        parent = cache / "example.group" / "parent" / "3" / "hash"
+        child = cache / "example.group" / "library" / "9" / "hash"
+        parent.mkdir(parents=True)
+        child.mkdir(parents=True)
+        (parent / "parent-3.pom").write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+            "<organization><name>Example Authors</name></organization>"
+            "<licenses><license><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>"
+            "</license></licenses></project>",
+            encoding="utf-8",
+        )
+        (child / "library-9.pom").write_text(
+            "<project><parent><groupId>example.group</groupId><artifactId>parent</artifactId>"
+            "<version>3</version></parent></project>",
+            encoding="utf-8",
+        )
+        classes = io.BytesIO()
+        with ZipFile(classes, "w") as embedded:
+            embedded.writestr("META-INF/NOTICE.txt", "Copyright 2026 Example Authors")
+            embedded.writestr("META-INF/unrelated.file", "Ignore this")
+        archive = child / "library-9.aar"
+        with ZipFile(archive, "w") as aar:
+            aar.writestr("classes.jar", classes.getvalue())
+        rows = [{"group": "example.group", "name": "library", "version": "9", "path": str(archive)}]
+        dependency, = notices.android_dependencies(rows, self.apache)
+        self.assertEqual(dependency.display, "example.group:library 9 — Apache-2.0")
+        self.assertEqual(dependency.attribution, "Example Authors")
+        self.assertIn(
+            ("classes.jar!/META-INF/NOTICE.txt", "Copyright 2026 Example Authors"),
+            dependency.texts,
+        )
+
+    def test_apache_dedup_preserves_attribution(self):
+        original = self.apache.replace("Copyright [yyyy] [name of copyright owner]", "Copyright 2026 Example Authors")
+        dependency = notices.Dependency(
+            "Rust crate", "example", "1.0.0", "Apache-2.0", "https://example.com/",
+            (("LICENSE", original), ("NOTICE", "example-specific notice")),
+        )
+        outputs = notices.render([dependency], self.apache)
+        document = outputs["THIRD-PARTY-NOTICES.txt"]
+        self.assertEqual(outputs["inventory.txt"], "example 1.0.0 — Apache-2.0\n")
+        self.assertEqual(document.count("TERMS AND CONDITIONS FOR USE, REPRODUCTION"), 1)
+        self.assertIn("Copyright 2026 Example Authors", document)
+        self.assertIn("example-specific notice", document)
+
+    def test_unreviewed_license_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "before updating the allowlist"):
+            notices.check_expression("MIT OR AGPL-3.0-only")
+
+    def test_check_detects_stale_output_without_writing(self):
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Notice output ")))
+        (destination / "sources").mkdir()
+        (destination / "sources" / "Apache-2.0.txt").write_text(self.apache, encoding="utf-8")
+        (destination / "inventory.txt").write_text("Previous inventory\n", encoding="utf-8")
+        report = destination / "report.json"
+        report.write_text(json.dumps([]), encoding="utf-8")
+        with (
+            patch.object(notices, "NOTICES", destination),
+            patch.object(notices, "android_dependencies", return_value=[]),
+            patch.object(notices, "rust_dependencies", return_value=[]),
+            contextlib.redirect_stderr(io.StringIO()) as error,
+            self.assertRaises(SystemExit) as exit_code,
+        ):
+            notices.main(["--check", "--android-artifacts", str(report)])
+        self.assertEqual(exit_code.exception.code, 1)
+        self.assertIn("Stale notices", error.getvalue())
+        self.assertEqual((destination / "inventory.txt").read_text(encoding="utf-8"), "Previous inventory\n")
+        self.assertFalse((destination / "THIRD-PARTY-NOTICES.txt").exists())
+
+    def test_checked_in_index_covers_each_dependency_and_text_reference(self):
+        inventory = (notices.NOTICES / "inventory.txt").read_text(encoding="utf-8").splitlines()
+        document = (notices.NOTICES / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
+        notices_index, texts = document.split("\nLicense and notice texts\n", 1)
+        self.assertEqual(inventory, [line for line in notices_index.splitlines() if " — " in line])
+        self.assertEqual(len(inventory), len(set(inventory)))
+        self.assertEqual(
+            set(re.findall(r": Text (\d+)$", notices_index, re.M)),
+            set(re.findall(r"^Text (\d+)$", texts, re.M)),
+        )
+        for name in ("io.coil-kt.coil3:coil-network-okhttp-android ", "tracing-android ", "SQLite (via libsqlite3-sys) "):
+            self.assertTrue(any(line.startswith(name) for line in inventory), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

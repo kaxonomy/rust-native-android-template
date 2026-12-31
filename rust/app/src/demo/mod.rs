@@ -1,186 +1,459 @@
+//! Removable showcase. Each section owns its events, state, and view IDs.
+mod about;
+mod gallery;
+mod home;
+mod performance;
 #[cfg(feature = "network")]
 mod sample;
+mod settings;
 
-use native_design::{Mode, Preferences, radius, space};
+use about::{About, Document};
+use gallery::Gallery;
+use home::Home;
+use native_design::{Preferences, radius, space};
 use native_state::Navigation;
-use native_ui::{Environment, Event, Id, Kind, MAX_TEXT, Node, Op, Property, Style};
+use native_ui::{
+    Color, Environment, Event, Id, Kind, Motion, Node, Op, Property, Style, Typography,
+};
+use performance::Performance;
 use serde::{Deserialize, Serialize};
 
-use crate::{components, features};
+const NAV: Id = 2;
+const TABS: [Route; 4] = [
+    Route::Home,
+    Route::Gallery,
+    Route::Performance,
+    Route::Settings,
+];
 
-const COUNT: Id = 5;
-const INCREASE: Id = 6;
-const FIELD: Id = 7;
-const ECHO: Id = 8;
-const PREFERENCES: Id = 9;
-const LIGHT: Id = 11;
-const BACK: Id = 12;
-#[cfg(feature = "network")]
-const SAMPLE: Id = 15;
-
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Route {
     Home,
+    Gallery,
+    Performance,
     Settings,
+    About,
+    Document(Document),
+}
+
+impl Route {
+    fn parse(path: &str) -> Option<Self> {
+        Some(match path {
+            "/home" => Self::Home,
+            "/components" => Self::Gallery,
+            "/performance" => Self::Performance,
+            "/settings" => Self::Settings,
+            "/about" => Self::About,
+            "/about/licenses" => Self::Document(Document::Inventory),
+            "/about/notices" => Self::Document(Document::Notices),
+            "/about/template" => Self::Document(Document::License),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct CopyText {
+    spanish: bool,
+}
+
+impl CopyText {
+    fn t<'a>(self, en: &'a str, es: &'a str) -> &'a str {
+        if self.spanish { es } else { en }
+    }
+
+    fn labels(self) -> [&'static str; 4] {
+        if self.spanish {
+            ["Inicio", "Componentes", "Rendimiento", "Ajustes"]
+        } else {
+            ["Home", "Components", "Performance", "Settings"]
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Page {
-    count: u32,
-    text: String,
     navigation: Navigation<Route>,
-    #[cfg(feature = "network")]
+    home: Home,
+    gallery: Gallery,
+    performance: Performance,
+    about: About,
     #[serde(skip)]
-    sample: sample::Sample,
-    #[cfg(feature = "network")]
+    copy: CopyText,
     #[serde(skip)]
-    sample_failed: bool,
+    name: String,
+    #[serde(skip)]
+    version: String,
+    #[serde(skip)]
+    dynamic: bool,
 }
 
 impl Default for Page {
     fn default() -> Self {
         Self {
-            count: 0,
-            text: String::new(),
-            navigation: Navigation::new(Route::Home, []),
-            #[cfg(feature = "network")]
-            sample: sample::Sample::default(),
-            #[cfg(feature = "network")]
-            sample_failed: false,
+            navigation: Navigation::new(Route::Home, TABS[1..].iter().copied()),
+            home: Home::default(),
+            gallery: Gallery::default(),
+            performance: Performance::default(),
+            about: About::default(),
+            copy: CopyText::default(),
+            name: String::new(),
+            version: String::new(),
+            dynamic: false,
         }
     }
 }
 
 impl Page {
-    pub fn valid(&self) -> bool {
-        self.text.len() <= MAX_TEXT
-            && self
-                .navigation
-                .validate(&[Route::Home], |route| *route == Route::Settings)
+    fn route(&self) -> Route {
+        *self.navigation.page()
     }
 
-    pub fn attach(&mut self, _env: &Environment) {}
-    pub fn can_go_back(&self) -> bool {
-        self.navigation.can_go_back()
+    pub fn valid(&self) -> bool {
+        let nav = &self.navigation;
+        if !nav.validate(&TABS, |route| {
+            matches!(route, Route::About | Route::Document(_))
+        }) || nav.modal().is_some()
+            || !(0..3).all(|i| nav.history(i) == Some(&[]))
+            || !matches!(
+                nav.history(3),
+                Some([] | [Route::About] | [Route::About, Route::Document(_)])
+            )
+            || !self.home.valid()
+            || !self.gallery.valid()
+            || !self.performance.valid()
+        {
+            return false;
+        }
+        let document = match self.route() {
+            Route::Document(doc) => Some(doc),
+            _ => None,
+        };
+        self.about.valid(document)
+            && (!self.gallery.has_modal() || self.route() == Route::Gallery)
+            && (!self.performance.has_modal() || self.route() == Route::Performance)
     }
+
+    pub fn attach(&mut self, environment: &Environment) {
+        self.name.clone_from(&environment.name);
+        self.version.clone_from(&environment.version);
+        self.copy.spanish = environment.language.split(['-', '_']).next() == Some("es");
+        self.gallery.attach();
+        if self.route() == Route::Performance {
+            self.performance.prepare(self.copy);
+        }
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.gallery.has_modal() || self.performance.has_modal() || self.navigation.can_go_back()
+    }
+
     pub fn is_home(&self) -> bool {
-        *self.navigation.current() == Route::Home
+        self.route() == Route::Home
     }
 
     pub fn view(&self, environment: &Environment, preferences: &Preferences) -> Node {
-        use Kind::*;
-        let body = match *self.navigation.page() {
-            Route::Home => Node::new(3, Column)
-                .style(Style {
-                    gap: space::S,
-                    ..Style::default()
-                })
-                .children([
-                    components::heading(4, &environment.name),
-                    Node::new(COUNT, Text)
-                        .text(self.count.to_string())
-                        .label(format!("Count: {}", self.count))
-                        .property(Property::Live(true)),
-                    Node::new(INCREASE, Button).text("Increase count"),
-                    Node::new(FIELD, TextField)
-                        .label("Enter a short label")
-                        .text(&self.text),
-                    Node::new(ECHO, Text).text(&self.text),
-                    Node::new(PREFERENCES, Button)
-                        .text("Settings")
-                        .style(Style {
-                            radius: radius::CONTROL,
-                            ..Style::default()
-                        }),
-                ])
-                .children(features::links()),
-            Route::Settings => Node::new(10, Column).children([
-                Node::new(BACK, TopAppBar)
-                    .text("Settings")
-                    .label("Navigate up")
-                    .property(Property::Icon("back".into())),
-                Node::new(LIGHT, Switch)
-                    .text("Light")
-                    .property(Property::Checked(preferences.mode == Mode::Light)),
-            ]),
+        let labels = self.copy.labels();
+        let route = self.route();
+        let page = match route {
+            Route::Home => self.home.view(environment, self.copy),
+            Route::Gallery => self.gallery.view(self.copy),
+            Route::Performance => self.performance.view(self.copy),
+            Route::Settings => settings::view(preferences, self.copy, self.dynamic),
+            Route::About => self.about.view(environment, self.copy),
+            Route::Document(doc) => self.about.document(doc, self.copy),
         };
-        #[cfg(feature = "network")]
-        let body = if *self.navigation.page() == Route::Home {
-            body.children([
-                Node::new(SAMPLE, Button).text("Fill sample text"),
-                Node::new(16, ErrorState)
-                    .text("Something went wrong. Try again.")
-                    .visible(self.sample_failed),
-            ])
-        } else {
-            body
+        let nav = &self.navigation;
+        let pane = match route {
+            Route::About => self.copy.t("About", "Acerca de"),
+            Route::Document(_) => self.copy.t("Licenses", "Licencias"),
+            _ => labels[nav.selected() as usize],
         };
-        Node::new(1, Screen)
+        Node::new(1, Kind::Screen)
+            .label(pane)
             .style(Style {
-                padding: space::GUTTER,
+                background: Color::Background,
                 ..Style::default()
             })
-            .child(Node::new(2, ScrollView).child(body))
+            .children([
+                page,
+                Node::new(NAV, Kind::BottomNavigation)
+                    .property(Property::Options(
+                        labels.into_iter().map(str::to_owned).collect(),
+                    ))
+                    .property(Property::Icons(
+                        ["home", "components", "speed", "settings"]
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect(),
+                    ))
+                    .property(Property::Value(nav.selected()))
+                    .style(Style {
+                        background: Color::Surface,
+                        ..Style::default()
+                    }),
+            ])
     }
 
     pub fn update(
         &mut self,
         event: Event,
         preferences: &mut Preferences,
-        _effects: &mut Vec<Op>,
+        effects: &mut Vec<Op>,
     ) -> bool {
-        match event {
-            #[cfg(feature = "network")]
-            Event::Tap(SAMPLE) if *self.navigation.page() == Route::Home => {
-                match self.sample.label() {
-                    Ok(label) => {
-                        self.text = label;
-                        self.sample_failed = false;
-                    }
-                    Err(error) => {
-                        tracing::warn!(target: "native_app", reason = %error, "could not load local sample");
-                        self.sample_failed = true;
+        if let Event::Appearance(dark, light) = event {
+            self.dynamic = dark != 0 && light != 0;
+            return true;
+        }
+        if matches!(event, Event::Platform(_)) {
+            return self.home.update(&event, self.copy, &self.name, effects)
+                || self.gallery.update(&event, effects)
+                || self
+                    .about
+                    .update(&event, &self.name, &self.version, effects);
+        }
+        if self.gallery.has_modal() {
+            return self.gallery.update(&event, effects);
+        }
+        if self.performance.has_modal() {
+            return self.performance.update(&event, effects);
+        }
+
+        let previous = self.route();
+        let nav = &mut self.navigation;
+        let changed = match (previous, &event) {
+            (_, Event::Back) | (Route::About | Route::Document(_), Event::Tap(about::UP)) => {
+                nav.back()
+            }
+            (_, Event::Select(NAV, tab)) => nav.select(*tab),
+            (_, Event::Link(path)) => {
+                let Some(target) = Route::parse(path) else {
+                    return false;
+                };
+                if let Some(index) = TABS.iter().position(|route| *route == target) {
+                    nav.select_root(index as u32);
+                } else {
+                    nav.select_root(3);
+                    nav.push(Route::About);
+                    if let Route::Document(_) = target {
+                        nav.push(target);
                     }
                 }
+                true
             }
-            Event::Tap(INCREASE) if *self.navigation.page() == Route::Home => {
-                self.count = self.count.saturating_add(1)
+            (Route::Home, Event::Tap(home::OPEN_COMPONENTS)) => nav.select(1),
+            (Route::Home, Event::Tap(home::OPEN_LIST)) => nav.select(2),
+            (Route::Home, Event::Tap(home::OPEN_SETTINGS)) => nav.select_root(3),
+            (Route::Home, Event::Tap(home::OPEN_ABOUT)) => {
+                nav.select_root(3);
+                nav.push(Route::About)
             }
-            Event::Edit(FIELD, text) if *self.navigation.page() == Route::Home => self.text = text,
-            Event::Tap(PREFERENCES) => return self.navigation.push(Route::Settings),
-            Event::Back | Event::Tap(BACK) => return self.navigation.back(),
-            Event::Toggle(LIGHT, light) if *self.navigation.page() == Route::Settings => {
-                preferences.mode = if light { Mode::Light } else { Mode::Dark };
+            (Route::Settings, Event::Tap(settings::ABOUT)) => nav.push(Route::About),
+            (Route::About, Event::Tap(about::LICENSE)) => {
+                nav.push(Route::Document(Document::License))
             }
-            Event::Link(uri) if uri.ends_with("://open/settings") => {
-                return self.navigation.push(Route::Settings);
+            (Route::About, Event::Tap(about::LIBRARIES)) => {
+                nav.push(Route::Document(Document::Inventory))
             }
-            _ => return false,
+            (Route::About, Event::Tap(about::NOTICES)) => {
+                nav.push(Route::Document(Document::Notices))
+            }
+            (Route::Home, _) => self.home.update(&event, self.copy, &self.name, effects),
+            (Route::Gallery, _) => self.gallery.update(&event, effects),
+            (Route::Performance, _) => self.performance.update(&event, effects),
+            (Route::Settings, _) => settings::update(&event, preferences),
+            (Route::About, _) => self
+                .about
+                .update(&event, &self.name, &self.version, effects),
+            (Route::Document(doc), _) => self.about.paginate(doc, &event, effects),
+        };
+        let current = self.route();
+        if previous != current {
+            self.about.reset();
+            if current == Route::Performance {
+                self.performance.prepare(self.copy);
+            }
+            if !preferences.reduced_motion {
+                let page = match current {
+                    Route::Home => 1000,
+                    Route::Gallery => 2000,
+                    Route::Performance => 3000,
+                    Route::Settings => 4000,
+                    Route::About => 5000,
+                    Route::Document(_) => 5040,
+                };
+                effects.push(Op::StartAnimation(page, Motion::Fade));
+            }
         }
-        true
+        changed
     }
+}
+
+fn title(id: Id, text: impl Into<String>) -> Node {
+    crate::components::heading(id, text)
+}
+fn section(id: Id, text: impl Into<String>) -> Node {
+    Node::new(id, Kind::Text)
+        .text(text)
+        .style(Style {
+            typography: Typography::Section,
+            ..Style::default()
+        })
+        .property(Property::Heading(true))
+}
+fn muted(id: Id, text: impl Into<String>) -> Node {
+    Node::new(id, Kind::Text).text(text).style(Style {
+        foreground: Color::Muted,
+        typography: Typography::Label,
+        ..Style::default()
+    })
+}
+fn card(id: Id) -> Node {
+    Node::new(id, Kind::Card).style(Style {
+        padding: space::M,
+        gap: space::S,
+        radius: radius::PANEL,
+        background: Color::Raised,
+        ..Style::default()
+    })
+}
+fn gutter() -> Style {
+    Style {
+        padding: space::GUTTER,
+        gap: space::M,
+        ..Style::default()
+    }
+}
+fn secondary(id: Id, text: impl Into<String>) -> Node {
+    Node::new(id, Kind::Button).text(text).style(Style {
+        radius: radius::CARD,
+        foreground: Color::Accent,
+        background: Color::Subtle,
+        ..Style::default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::App;
+    use native_ui::reconcile;
+
+    use super::*;
+
+    fn env() -> Environment {
+        Environment {
+            name: "Local app".into(),
+            files_dir: String::new(),
+            language: "en".into(),
+            version: "1.0 (1)".into(),
+            modules: "core,storage".into(),
+            link: String::new(),
+            night: false,
+            high_contrast: false,
+            reduced_motion: false,
+        }
+    }
+
+    fn step(app: &mut App, event: Event) {
+        let before = app.view(&env());
+        assert!(before.accepts(&event), "unavailable action");
+        assert!(app.update(event));
+        let after = app.view(&env());
+        let updates = reconcile(Some(&before), &after).unwrap();
+        assert!(!updates.iter().any(|op| matches!(op, Op::ReplaceScreen(_))));
+        let snapshot = app.snapshot().unwrap();
+        assert!(snapshot.len() < 16_384);
+        let mut restored = App::restore(&snapshot).unwrap();
+        restored.attach(&env());
+        assert_eq!(restored.state.page.route(), app.state.page.route());
+        reconcile(None, &restored.view(&env())).unwrap();
+    }
 
     #[test]
-    fn round_trip_offline_state() {
+    fn counter_is_a_targeted_update_and_stale_offscreen_actions_are_ignored() {
         let mut app = App::default();
-        app.update(Event::Tap(INCREASE));
-        app.update(Event::Edit(FIELD, "Olá".into()));
-        app.update(Event::Tap(PREFERENCES));
-        assert!(!app.update(Event::Tap(INCREASE)));
-        assert!(!app.update(Event::Edit(FIELD, "stale".into())));
-        app.update(Event::Toggle(LIGHT, true));
-        let mut restored = App::restore(&app.snapshot().unwrap()).unwrap();
-        assert!(!restored.theme().dark);
-        assert!(restored.can_go_back());
-        assert!(restored.update(Event::Back));
-        assert_eq!(restored.state.page.count, 1);
-        assert_eq!(restored.state.page.text, "Olá");
-        assert!(App::restore(&[9, 1]).is_none());
+        app.attach(&env());
+        step(&mut app, Event::Tap(1013));
+        assert_eq!(app.view(&env()).find(1011).unwrap().text, "1");
+        step(&mut app, Event::Tap(home::OPEN_SETTINGS));
+        assert!(!app.update(Event::Tap(1013)));
+        step(&mut app, Event::Toggle(4011, true));
+        step(&mut app, Event::Toggle(4022, true));
+        step(&mut app, Event::Toggle(4030, true));
+        assert!(!app.theme().dark);
+        assert!(app.theme().reduced_motion);
+        step(&mut app, Event::Back);
+        assert!(!app.can_go_back());
+        assert_eq!(app.view(&env()).find(1011).unwrap().text, "1");
+        step(&mut app, Event::Tap(1014));
+        assert!(!app.view(&env()).accepts(&Event::Tap(1014)));
+    }
+
+    #[test]
+    fn deep_links_select_a_validated_document_and_keep_each_tab_history() {
+        let mut app = App::default();
+        let mut initial = env();
+        initial.link = "/about/notices".into();
+        app.attach(&initial);
+        assert_eq!(app.state.page.route(), Route::Document(Document::Notices));
+        step(&mut app, Event::Tap(5051));
+        step(&mut app, Event::Select(NAV, 1));
+        step(&mut app, Event::Select(NAV, 3));
+        assert_eq!(app.state.page.route(), Route::Document(Document::Notices));
+        step(&mut app, Event::Back);
+        assert_eq!(app.state.page.route(), Route::About);
+        step(&mut app, Event::Back);
+        assert_eq!(app.state.page.route(), Route::Settings);
+        step(&mut app, Event::Back);
+        assert!(!app.can_go_back());
+        for input in [
+            "",
+            "/other",
+            "settings",
+            "/about/",
+            "/about?token",
+            "https://external.example/about",
+            "//settings",
+        ] {
+            assert!(!app.update(Event::Link(input.into())));
+            assert!(app.state.page.is_home());
+        }
+    }
+
+    #[test]
+    fn gallery_modal_intercepts_tab_switches_and_back() {
+        let mut app = App::default();
+        app.attach(&env());
+        step(&mut app, Event::Select(NAV, 1));
+        step(&mut app, Event::Select(2002, 2));
+        step(&mut app, Event::Tap(2062));
+        assert!(app.state.page.gallery.has_modal());
+        assert!(!app.update(Event::Select(NAV, 2)));
+        step(&mut app, Event::Back);
+        assert_eq!(app.state.page.route(), Route::Gallery);
+        step(&mut app, Event::Back);
+        assert!(app.state.page.is_home());
+    }
+
+    #[test]
+    fn performance_rehydrates_ten_thousand_rows_from_a_tiny_snapshot() {
+        let mut app = App::default();
+        app.attach(&env());
+        step(&mut app, Event::Select(NAV, 2));
+        assert_eq!(app.view(&env()).find(3005).unwrap().rows.len(), 10_000);
+        assert!(app.snapshot().unwrap().len() < 256);
+        step(&mut app, Event::Back);
+        assert!(!app.update(Event::Select(3005, 1)));
+    }
+
+    #[test]
+    fn an_incorrect_stack_cannot_be_restored() {
+        let mut page = Page::default();
+        page.navigation.push(Route::About);
+        assert!(!page.valid());
+        page.navigation.select_root(0);
+        page.navigation.select(3);
+        page.navigation.push(Route::Document(Document::Inventory));
+        assert!(!page.valid());
     }
 }

@@ -45,3 +45,9 @@ Resolve a preset and individual build overrides once in Gradle settings. Forward
 Use the template manifest for identity and pin the app crate through the bridge's package alias. Keep the Rust package name independent of the stable JNI class and native library name. The initializer asks Cargo to reconcile workspace entries and rejects external dependency changes. A versioned index identifies removable examples by path and content. Stage file changes and original contents in the same filesystem before writing.
 
 Feature generators register a concrete serializable state field per route, with non-overlapping ranges of stable view IDs. App-level navigation can reach these routes from a demo or blank home. Generate reusable compositions in Rust. Extend the wire only when a new native capability is required.
+
+## 011 · Exercise real native controls offline
+
+Isolate the removable demo behind a single module. Keep a typed stack per tab and validate both the tab roots and the allowed child sequences before restoring a task. Parse the exact application scheme and authority in Android and a finite set of routes in Rust. Provide a typed document parameter and bounded Unicode-safe pages for license text.
+
+Generate the 10,000 rows only when the list first opens. Share the immutable results between declarations and reconcile edits by stable key. A small native cache restores viewport anchors on navigation. Keep search terms and generated data out of the process snapshot. Performance diagnostics measure actual Rust filter work and compile only with debug assertions.

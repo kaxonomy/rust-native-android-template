@@ -104,6 +104,89 @@ class PresentationTest {
         replacement.clear()
     }
 
+    @Test
+    fun returningToScrollRouteRestoresOffsetUnlessTheFrameRequestsAnother() =
+        withHost { activity, host ->
+            val renderer = NativeViews(activity, host, {}, { false })
+            val scrollPage =
+                listOf(
+                    Op.CreateView(2, Kind.ScrollView),
+                    Op.UpdateStyle(2, Style(height = 320)),
+                    Op.CreateView(3, Kind.Spacer),
+                    Op.UpdateStyle(3, Style(height = 1000)),
+                    Op.InsertChild(2, 3, 0),
+                    Op.InsertChild(1, 2, 0),
+                )
+            val removeScroll =
+                listOf(
+                    Op.RemoveChild(2, 3),
+                    Op.RemoveView(3),
+                    Op.RemoveChild(1, 2),
+                    Op.RemoveView(2),
+                )
+
+            renderer.apply(mountRoute(scrollPage))
+            layout(host)
+            val screen = root(host)
+            val oldScroll = screen.getChildAt(0) as ScrollView
+            oldScroll.scrollTo(0, 162)
+            assertEquals(162, oldScroll.scrollY)
+
+            renderer.apply(frame(1, removeScroll + anotherPage))
+            renderer.apply(frame(2, removeAnotherPage + scrollPage))
+            layout(host)
+            val returned = root(host).getChildAt(0) as ScrollView
+            assertNotSame(oldScroll, returned)
+            assertEquals(162, returned.scrollY)
+
+            renderer.apply(frame(3, removeScroll + anotherPage))
+            renderer.apply(frame(4, removeAnotherPage + scrollPage + Op.ScrollTo(2, 77)))
+            layout(host)
+            assertEquals(77, (root(host).getChildAt(0) as ScrollView).scrollY)
+
+            val differentKind = listOf(Op.CreateView(2, Kind.Column), Op.InsertChild(1, 2, 0))
+            renderer.apply(frame(5, removeScroll + differentKind))
+            renderer.apply(frame(6, listOf(Op.RemoveChild(1, 2), Op.RemoveView(2)) + scrollPage))
+            layout(host)
+            assertEquals(0, (root(host).getChildAt(0) as ScrollView).scrollY)
+            renderer.clear()
+        }
+
+    @Test
+    fun returningToListRouteRestoresAnchorByKeyAfterRowsMove() = withHost { activity, host ->
+        val renderer = NativeViews(activity, host, {}, { false })
+        val rows = List(40) { ListRow(it + 1, "Row ${it + 1}", "") }
+        renderer.apply(mountRoute(listRoute(rows)))
+        layout(host)
+
+        val oldList = routeList(host)
+        manager(oldList).scrollToPositionWithOffset(10, -23)
+        layout(host)
+        assertEquals(11L to -23, listAnchor(oldList))
+
+        val removeList =
+            listOf(Op.RemoveChild(2, 5), Op.RemoveView(5), Op.RemoveChild(1, 2), Op.RemoveView(2))
+        renderer.apply(frame(1, removeList + anotherPage))
+        val prepended = List(5) { ListRow(100 + it, "New row ${it + 1}", "") } + rows
+        renderer.apply(frame(2, removeAnotherPage + listRoute(prepended)))
+        layout(host)
+
+        val returned = routeList(host)
+        assertNotSame(oldList, returned)
+        assertEquals(15, manager(returned).findFirstVisibleItemPosition())
+        assertEquals(11L to -23, listAnchor(returned))
+        renderer.clear()
+    }
+
+    private val anotherPage =
+        listOf(
+            Op.CreateView(9, Kind.Text),
+            Op.UpdateText(9, "Another route"),
+            Op.InsertChild(1, 9, 0),
+        )
+
+    private val removeAnotherPage = listOf(Op.RemoveChild(1, 9), Op.RemoveView(9))
+
     private fun withHost(test: (MainActivity, FrameLayout) -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -136,6 +219,23 @@ class PresentationTest {
         return list.getChildItemId(child) to (layout.getDecoratedTop(child) - list.paddingTop)
     }
 
+    private fun routeList(host: FrameLayout): RecyclerView =
+        (root(host).getChildAt(0) as ViewGroup).getChildAt(0) as RecyclerView
+
+    private fun listRoute(rows: List<ListRow>): List<Op> =
+        listOf(
+            Op.CreateView(2, Kind.Column),
+            Op.UpdateStyle(2, Style(weight = 1)),
+            Op.CreateView(5, Kind.VirtualizedList),
+            Op.UpdateStyle(5, Style(weight = 1)),
+            Op.InsertChild(2, 5, 0),
+            Op.InsertChild(1, 2, 0),
+            Op.SpliceRows(5, 0, 0, rows),
+        )
+
+    private fun mountRoute(route: List<Op>) =
+        frame(0, listOf(Op.CreateView(1, Kind.Screen)) + route + Op.ReplaceScreen(1))
+
     private fun scrollFrame(rows: List<ListRow>, rootId: Int = 1) =
         mount(
             Op.CreateView(rootId, Kind.Screen),
@@ -161,8 +261,10 @@ class PresentationTest {
             Op.ReplaceScreen(1),
         )
 
-    private fun mount(vararg operations: Op) =
-        Frame(1, 0, 1, 1, false, byteArrayOf(), operations.toList())
+    private fun mount(vararg operations: Op) = frame(0, operations.toList())
+
+    private fun frame(base: Int, operations: List<Op>) =
+        Frame(1, base, base + 1, base + 1, false, byteArrayOf(), operations)
 
     private companion object {
         const val WIDTH = 900

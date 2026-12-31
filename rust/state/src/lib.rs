@@ -74,6 +74,27 @@ impl<R: Eq> Navigation<R> {
     pub fn selected(&self) -> u32 {
         self.selected
     }
+
+    /// Open a tab at its root even when another stack was previously selected.
+    pub fn select_root(&mut self, tab: u32) -> bool {
+        if tab as usize > self.tabs.len() {
+            return false;
+        }
+        let changed = self.select(tab);
+        let stack = self.active_mut();
+        let had_children = !stack.children.is_empty();
+        stack.children.clear();
+        changed || had_children
+    }
+
+    /// Inspect a restored stack without switching tabs or mutating its history.
+    pub fn history(&self, index: u32) -> Option<&[R]> {
+        Some(if index == 0 {
+            self.home.children.as_slice()
+        } else {
+            self.tabs.get(index as usize - 1)?.children.as_slice()
+        })
+    }
     pub fn page(&self) -> &R {
         self.active().current()
     }

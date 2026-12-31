@@ -141,7 +141,13 @@ impl Session {
                 self.theme = Some(theme);
             }
         }
-        operations.extend(app.take_effects());
+        // A later event in the same batch can remove the original effect's target.
+        operations.extend(app.take_effects().into_iter().filter(|op| match op {
+            Op::StartAnimation(id, _) | Op::RequestFocus(id) | Op::ScrollTo(id, _) => {
+                tree.find(*id).is_some_and(|node| node.visible)
+            }
+            _ => true,
+        }));
         let frame = Frame {
             epoch,
             base,

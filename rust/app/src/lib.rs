@@ -25,7 +25,7 @@ use native_ui::{Environment, Event, Id, Kind, Node, Op, Style};
 use persistence::Persistence;
 use serde::{Deserialize, Serialize};
 
-const SNAPSHOT_VERSION: u8 = 2;
+const SNAPSHOT_VERSION: u8 = 3;
 const FEATURE_BACK: Id = 60_001;
 #[cfg(feature = "storage")]
 const RETRY: Id = 60_010;
@@ -159,9 +159,17 @@ impl App {
         if let Event::Appearance(dark, light) = event {
             self.appearance.dark_accent = dark;
             self.appearance.light_accent = light;
+            self.state
+                .page
+                .update(event, &mut self.state.preferences, &mut self.effects);
             return true;
         }
         let state = &mut self.state;
+        if matches!(event, Event::Platform(_)) {
+            return state
+                .page
+                .update(event, &mut state.preferences, &mut self.effects);
+        }
         if let Some(id) = state.feature {
             if matches!(event, Event::Back | Event::Tap(FEATURE_BACK)) {
                 state.feature = None;

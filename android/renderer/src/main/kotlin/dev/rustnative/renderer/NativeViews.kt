@@ -65,6 +65,7 @@ class NativeViews(
 
     private val palette = ViewPalette(context)
     private val nodes = mutableMapOf<Int, Node>()
+    private val routeViewports = linkedMapOf<Int, ViewportAnchor>()
     private var screen: Node? = null
     private var applying = false
     private var pendingEditorRestore: PendingEditorRestore? = null
@@ -86,12 +87,14 @@ class NativeViews(
         if (frame.base != 0 && frame.operations.isEmpty()) return
         val previousFocus = if (frame.base == 0) null else screen?.view?.findFocus()
         val effects = ArrayList<Op>()
+        var createdView = false
         var themeChanged = false
         applying = true
         try {
             if (frame.base == 0) {
                 clear()
             } else {
+                rememberDepartingViewports(frame.operations)
                 for (node in nodes.values) {
                     if (node.kind == Kind.NavigationStack)
                         (node.view as NativeStack).rememberFocus()
@@ -99,7 +102,10 @@ class NativeViews(
             }
             for (op in frame.operations) {
                 when (op) {
-                    is Op.CreateView -> create(op.id, op.kind)
+                    is Op.CreateView -> {
+                        create(op.id, op.kind)
+                        createdView = true
+                    }
                     is Op.InsertChild -> insert(op.parent, op.id, op.index)
                     is Op.UpdateText -> updateText(op.id, op.text)
                     is Op.SetLabel -> setLabel(op.id, op.label)
@@ -127,6 +133,7 @@ class NativeViews(
                 if (node.parent == null)
                     renderTree(node, node === root, DEFAULT_STYLE, themeChanged)
             }
+            if (createdView) restoreReturningViewports(effects)
             if (
                 previousFocus != null &&
                     !previousFocus.isFocused &&
@@ -144,11 +151,39 @@ class NativeViews(
     fun clear() {
         requireMainThread()
         cancelEditorRestore()
+        routeViewports.clear()
         val obsolete = nodes.values.toList()
         nodes.clear()
         obsolete.forEach(::close)
         screen?.view?.let(host::removeView)
         screen = null
+    }
+
+    private fun rememberDepartingViewports(operations: List<Op>) {
+        // A child-first removal can detach a viewport's content before removing the viewport.
+        for (op in operations) {
+            if (op !is Op.RemoveView) continue
+            val node = nodes[op.id] ?: continue
+            if (!node.state.showing || !node.view.isLaidOut || !node.view.isShown) continue
+            val anchor = captureViewport(node) ?: continue
+            routeViewports.remove(node.id)
+            routeViewports[node.id] = anchor
+            if (routeViewports.size > MAX_ROUTE_VIEWPORTS) {
+                routeViewports.remove(routeViewports.keys.first())
+            }
+        }
+    }
+
+    private fun restoreReturningViewports(effects: List<Op>) {
+        val iterator = routeViewports.values.iterator()
+        while (iterator.hasNext()) {
+            val anchor = iterator.next()
+            val node = nodes[anchor.id] ?: continue
+            iterator.remove()
+            if (isOnScreen(node) && effects.none { it is Op.ScrollTo && it.id == anchor.id }) {
+                restoreViewport(node, anchor)
+            }
+        }
     }
 
     /** Captures native positions for the current stable screen and its retained children. */
@@ -160,15 +195,7 @@ class NativeViews(
             mounted
                 .asSequence()
                 .sortedByDescending { it.state.showing }
-                .mapNotNull { node ->
-                    when (val view = node.view) {
-                        is NativeScroll -> ViewportAnchor.Scroll(node.id, view.presentationOffset())
-                        is VirtualList ->
-                            node.pendingRowsRestore?.anchor
-                                ?: PresentationState.captureRows(node.id, view)
-                        else -> null
-                    }
-                }
+                .mapNotNull(::captureViewport)
                 .take(PresentationState.MAX_VIEWPORTS)
                 .toList()
 
@@ -185,6 +212,14 @@ class NativeViews(
         val editor = if (focused == null) pendingEditorRestore?.anchor else captureEditor(focused)
         return PresentationState(root.id, viewports, editor).toBundle()
     }
+
+    private fun captureViewport(node: Node): ViewportAnchor? =
+        when (val view = node.view) {
+            is NativeScroll -> ViewportAnchor.Scroll(node.id, view.presentationOffset())
+            is VirtualList ->
+                node.pendingRowsRestore?.anchor ?: PresentationState.captureRows(node.id, view)
+            else -> null
+        }
 
     private fun captureEditor(node: Node): EditorAnchor? {
         val field = editorFor(node) ?: return null
@@ -208,14 +243,15 @@ class NativeViews(
         presentation.editor?.let(::scheduleEditorRestore)
         for (anchor in presentation.viewports) {
             val node = nodes[anchor.id]?.takeIf(::isOnScreen) ?: continue
-            when (anchor) {
-                is ViewportAnchor.Scroll ->
-                    (node.view as? NativeScroll)?.scrollToOffset(anchor.offset)
-                is ViewportAnchor.Rows ->
-                    (node.view as? VirtualList)?.let {
-                        restoreRows(node, it, anchor)
-                    }
-            }
+            restoreViewport(node, anchor)
+        }
+    }
+
+    private fun restoreViewport(node: Node, anchor: ViewportAnchor) {
+        when (anchor) {
+            is ViewportAnchor.Scroll -> (node.view as? NativeScroll)?.scrollToOffset(anchor.offset)
+            is ViewportAnchor.Rows ->
+                (node.view as? VirtualList)?.let { restoreRows(node, it, anchor) }
         }
     }
 
@@ -487,6 +523,7 @@ class NativeViews(
         require(next.kind == Kind.Screen && next.parent == null) { "Invalid screen kind" }
         if (screen === next) return
         require(next.view.parent == null) { "Screen is already attached" }
+        routeViewports.clear()
         screen?.view?.let(host::removeView)
         host.addView(next.view, screenLayout(next.style))
         screen = next
@@ -922,6 +959,34 @@ class NativeViews(
             isFillViewport = true
         }
 
+        // ScrollView measures its direct child with UNSPECIFIED height, even for a
+        // declared fixed size. Honor fixed-height non-text children before filling.
+        override fun measureChildWithMargins(
+            child: View,
+            parentWidthMeasureSpec: Int,
+            widthUsed: Int,
+            parentHeightMeasureSpec: Int,
+            heightUsed: Int,
+        ) {
+            val params = child.layoutParams as MarginLayoutParams
+            if (params.height <= 0) {
+                super.measureChildWithMargins(
+                    child,
+                    parentWidthMeasureSpec,
+                    widthUsed,
+                    parentHeightMeasureSpec,
+                    heightUsed,
+                )
+                return
+            }
+            val inset =
+                paddingLeft + paddingRight + params.leftMargin + params.rightMargin + widthUsed
+            child.measure(
+                getChildMeasureSpec(parentWidthMeasureSpec, inset, params.width),
+                MeasureSpec.makeMeasureSpec(params.height, MeasureSpec.EXACTLY),
+            )
+        }
+
         fun presentationOffset(): Int =
             (offset ?: scrollY).coerceIn(0, PresentationState.MAX_SCROLL)
 
@@ -950,6 +1015,7 @@ class NativeViews(
     }
 
     private companion object {
+        const val MAX_ROUTE_VIEWPORTS = 16
         val DEFAULT_STYLE = Style()
 
         fun selectionBoundary(text: CharSequence, offset: Int): Int {

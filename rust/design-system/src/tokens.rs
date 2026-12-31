@@ -15,6 +15,7 @@ pub mod space {
 pub mod radius {
     pub const CONTROL: u32 = 10;
     pub const CARD: u32 = 16;
+    pub const PANEL: u32 = 24;
     pub const SHEET: u32 = 28;
 }
 

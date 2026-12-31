@@ -2,7 +2,7 @@
 
 Rust requests device work with `native_platform::ServiceCall`. Use a positive ticket unique among the session's outstanding requests and handle the matching `ServiceReply` when it arrives. A single request can carry up to 8,192 UTF-8 bytes per string or 8,192 bytes per credential value. Android applies stricter limits to fields such as permission names, MIME types, credential names and job names.
 
-The Android app owns capability configuration in `ServicePolicy`. Its default policy disables every capability. The demo enables haptics and sharing. The full demo also enables device information and connectivity. Blank apps start with an empty policy. Construct one `AndroidServices` per Activity after `super.onCreate` and before it starts. Dispatch and close on the main thread. The adapter delivers typed replies on the main thread and runs credential I/O and background callbacks on a shared bounded worker.
+The Android app owns capability configuration in `ServicePolicy`. Its default policy disables every capability. The demo enables haptics, keyboard control and sharing. With networking enabled, the demo also allows device information and connectivity. Blank apps start with an empty policy. Construct one `AndroidServices` per Activity after `super.onCreate` and before it starts. Dispatch and close on the main thread. The adapter delivers typed replies on the main thread and runs credential I/O and background callbacks on a shared bounded worker.
 
 | Capability | Host setup | Successful result |
 | --- | --- | --- |
