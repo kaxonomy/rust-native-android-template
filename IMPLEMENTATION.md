@@ -53,8 +53,9 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 9. GitHub integration
 
-- [ ] Add verified pinned CI, emulator, release and dependency workflows, templates and license checks.
-- [ ] Validate workflow definitions locally. Record any unexecuted remote checks.
+- [x] Add CI, emulator, release and dependency workflows, Dependabot and issue and pull request templates. Pin actions to full verified upstream release commits.
+- [x] Check all workflows with actionlint and ShellCheck. Parse all eight YAML files, validate action references, run cargo-deny and check 177 notices with fresh caches and offline. Verify the release staging and checksum commands.
+- [ ] Check GitHub-hosted workflow results after pushing. Signing and publication require explicit manual release inputs.
 
 ## 10. Final verification
 

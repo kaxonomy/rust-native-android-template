@@ -43,8 +43,53 @@ class NoticesTests(unittest.TestCase):
         }
         self.assertEqual([item["id"] for item in notices.runtime_crates(metadata)], ["android"])
 
+    def test_cargo_metadata_resolves_only_when_requested_and_keeps_the_lock(self):
+        for resolve in (False, True):
+            with (
+                self.subTest(resolve=resolve),
+                patch.object(notices.subprocess, "check_output", return_value=b"{}") as cargo,
+                patch.object(notices, "runtime_crates", return_value=[]),
+            ):
+                self.assertEqual(list(notices.rust_dependencies(self.apache, resolve=resolve)), [])
+                self.assertEqual(cargo.call_count, len(notices.ANDROID_TARGETS))
+                for invocation, target in zip(cargo.call_args_list, notices.ANDROID_TARGETS):
+                    command = invocation.args[0]
+                    self.assertEqual(command[:2], ["cargo", "metadata"])
+                    self.assertIn("--locked", command)
+                    self.assertEqual("--offline" in command, not resolve)
+                    self.assertEqual(command[command.index("--filter-platform") + 1], target)
+
+    def test_gradle_resolves_only_when_requested_and_runs_only_the_artifact_task(self):
+        def write_report(command, **_):
+            report = next(part.split("=", 1)[1] for part in command if str(part).startswith("-Dnotices.report="))
+            Path(report).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+
+        project = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Notices project ")))
+        rows = [{"path": str(project / "Gradle cache λ" / "library.aar")}]
+        wrapper = project / ("gradlew.bat" if notices.dev.WINDOWS else "gradlew")
+        for resolve in (False, True):
+            with (
+                self.subTest(resolve=resolve),
+                patch.object(notices.dev, "gradle_wrapper", return_value=wrapper),
+                patch.object(notices.dev, "android_environment", return_value={}),
+                patch.object(notices.subprocess, "run", side_effect=write_report) as gradle,
+            ):
+                self.assertEqual(notices.resolve_android(resolve=resolve), rows)
+                command = gradle.call_args.args[0]
+                self.assertEqual(command[0], wrapper)
+                self.assertEqual("--offline" in command, not resolve)
+                self.assertEqual(
+                    [part for part in command[1:] if part.startswith(":")],
+                    [":app:printNoticesRuntimeArtifacts"],
+                )
+                self.assertIn("-Ppreset=full", command)
+                self.assertIn("-Pimages=true", command)
+                self.assertIn("-Pnetwork=true", command)
+                self.assertNotIn("--write-locks", command)
+                self.assertNotIn("--update-locks", command)
+
     def test_android_inherits_parent_license_and_preserves_nested_notices(self):
-        cache = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="License test ")))
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="License cache λ ")))
         parent = cache / "example.group" / "parent" / "3" / "hash"
         child = cache / "example.group" / "library" / "9" / "hash"
         parent.mkdir(parents=True)
@@ -101,18 +146,30 @@ class NoticesTests(unittest.TestCase):
         (destination / "inventory.txt").write_text("Previous inventory\n", encoding="utf-8")
         report = destination / "report.json"
         report.write_text(json.dumps([]), encoding="utf-8")
-        with (
-            patch.object(notices, "NOTICES", destination),
-            patch.object(notices, "android_dependencies", return_value=[]),
-            patch.object(notices, "rust_dependencies", return_value=[]),
-            contextlib.redirect_stderr(io.StringIO()) as error,
-            self.assertRaises(SystemExit) as exit_code,
+        for options, resolve, reuse_report in (
+            ([], False, False),
+            (["--resolve"], True, False),
+            (["--resolve", "--android-artifacts", str(report)], True, True),
         ):
-            notices.main(["--check", "--android-artifacts", str(report)])
-        self.assertEqual(exit_code.exception.code, 1)
-        self.assertIn("Stale notices", error.getvalue())
-        self.assertEqual((destination / "inventory.txt").read_text(encoding="utf-8"), "Previous inventory\n")
-        self.assertFalse((destination / "THIRD-PARTY-NOTICES.txt").exists())
+            with (
+                self.subTest(options=options),
+                patch.object(notices, "NOTICES", destination),
+                patch.object(notices, "resolve_android", return_value=[]) as gradle,
+                patch.object(notices, "android_dependencies", return_value=[]),
+                patch.object(notices, "rust_dependencies", return_value=[]) as cargo,
+                contextlib.redirect_stderr(io.StringIO()) as error,
+            ):
+                with self.assertRaises(SystemExit) as exit_code:
+                    notices.main(["--check", *options])
+                self.assertEqual(exit_code.exception.code, 1)
+                self.assertIn("Stale notices", error.getvalue())
+                self.assertEqual((destination / "inventory.txt").read_text(encoding="utf-8"), "Previous inventory\n")
+                self.assertFalse((destination / "THIRD-PARTY-NOTICES.txt").exists())
+                cargo.assert_called_once_with(self.apache, resolve=resolve)
+                if reuse_report:
+                    gradle.assert_not_called()
+                else:
+                    gradle.assert_called_once_with(resolve=resolve)
 
     def test_checked_in_index_covers_each_dependency_and_text_reference(self):
         inventory = (notices.NOTICES / "inventory.txt").read_text(encoding="utf-8").splitlines()

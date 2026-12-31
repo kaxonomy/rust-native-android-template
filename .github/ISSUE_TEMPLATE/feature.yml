@@ -1,0 +1,22 @@
+name: Suggest a feature
+description: Describe a concrete use case and acceptance criteria
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you need to do?
+      description: Explain the user journey and where existing components or services fall short.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Which part of the project should own this behavior?
+      description: Include applicable platform limits, accessibility needs and any new permission or dependency.
+  - type: textarea
+    id: proof
+    attributes:
+      label: How would we know it works?
+      description: Give observable success and failure cases. Include compatibility concerns for existing apps.
+    validations:
+      required: true

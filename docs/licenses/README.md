@@ -8,13 +8,21 @@ Rust entries come from the normal dependency closure of the bridge with storage,
 
 ## Refresh or verify
 
-Set up the pinned toolchains and resolve the full preset's dependencies before using the generator. Both Cargo metadata and Gradle's artifact task run offline against local caches.
+Set up the pinned toolchains and use Python 3.11 or newer. Cargo metadata and Gradle's artifact task use local dependency caches by default.
 
 ```sh
 python3 scripts/build/notices.py
 python3 scripts/build/notices.py --check
 python3 -m unittest tests.test_notices
 ```
+
+On a fresh checkout or CI runner, use `--resolve` to populate the caches from the configured repositories. Resolution honors `Cargo.lock` and the app's Gradle release runtime dependency lock. The generator uses Cargo metadata and a Gradle artifact resolution task.
+
+```sh
+python3 scripts/build/notices.py --check --resolve
+```
+
+On Windows, use `py -3` in place of `python3`.
 
 The check compares both generated files byte for byte and rejects unreviewed declared license terms. Review changes to dependency licenses and bundled notices before updating the allowlist or Maven license mapping in [the generator](../../scripts/build/notices.py). For a customized app, review its release artifact and include notices for any dependencies, code, and assets added outside these dependency graphs.
 

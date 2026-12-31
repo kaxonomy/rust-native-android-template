@@ -61,3 +61,9 @@ Lock the runtime configurations that supply the packaged Android code. The optio
 ## 013 · Update framework sources without taking ownership of app files
 
 Compare two trusted upstream commits in a separate checkout. Apply a compatible framework fix only if each local file still matches its old upstream bytes. Keep the generated app's identity and original template version. A protocol, host, dependency or schema change requires explicit integration and verification. This keeps framework updates available to apps with independent Git histories.
+
+## 014 · Separate verification, signing and publication
+
+Ordinary checks and push builds use read-only repository permissions and no release credentials. Resolve dependencies from pinned inputs and check the packaged runtime notices against the repository. Exercise initialization in fresh checkouts only. Keep the same checks available to generated applications without trying to initialize them again.
+
+Require a manual dispatch for signing. Only the requested publication job receives write access. Require an existing tag pointing to the verified commit, validate checksums after artifact transfer and leave the separate R8 map and debug archive out of the public asset list.

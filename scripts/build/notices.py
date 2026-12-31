@@ -78,7 +78,7 @@ gradle.beforeProject { project ->
                     def id = artifact.id.componentIdentifier
                     [group: id.group, name: id.module, version: id.version, path: artifact.file.absolutePath]
                 }
-                new File(System.getProperty('notices.report')).text = JsonOutput.toJson(rows)
+                new File(System.getProperty('notices.report')).setText(JsonOutput.toJson(rows), 'UTF-8')
             }
         }
     }
@@ -160,20 +160,21 @@ def sqlite_dependency(directory):
     )
 
 
-def rust_dependencies(apache):
+def rust_dependencies(apache, *, resolve=False):
     features = ["minimal", "storage", "network"]
     with (ROOT / "rust/bridge/Cargo.toml").open("rb") as manifest:
         if "demo" in tomllib.load(manifest)["features"]:
             features.append("demo")
     packages = {}
+    offline = [] if resolve else ["--offline"]
     for target in ANDROID_TARGETS:
         metadata = subprocess.check_output(
             [
-                "cargo", "metadata", "--offline", "--locked", "--format-version", "1",
+                "cargo", "metadata", *offline, "--locked", "--format-version", "1",
                 "--manifest-path", "rust/bridge/Cargo.toml", "--filter-platform", target,
                 "--no-default-features", "--features", ",".join(features),
             ],
-            cwd=ROOT, timeout=120,
+            cwd=ROOT, timeout=300 if resolve else 120,
         )
         for package in runtime_crates(json.loads(metadata)):
             packages[package["id"]] = package
@@ -288,19 +289,20 @@ def android_dependencies(rows, apache):
         yield Dependency("Android library", f"{group}:{name}", version, "Apache-2.0", source, tuple(texts), ", ".join(parties))
 
 
-def resolve_android():
+def resolve_android(*, resolve=False):
     with tempfile.TemporaryDirectory(prefix="android-notices-") as temp:
         init = Path(temp) / "runtime.gradle"
         init.write_text(GRADLE_INIT, encoding="utf-8")
         report = Path(temp) / "artifacts.json"
+        offline = [] if resolve else ["--offline"]
         subprocess.run(
             [
-                dev.gradle_wrapper(), "--offline", "--no-configuration-cache",
+                dev.gradle_wrapper(), *offline, "--no-configuration-cache",
                 "--console=plain", "--init-script", str(init), f"-Dnotices.report={report}",
                 ":app:printNoticesRuntimeArtifacts", "-Ppreset=full", "-Pstorage=true",
                 "-Pimages=true", "-Pnetwork=true", "-Plinks=true", "-Pnotifications=true",
             ],
-            cwd=dev.ANDROID, env=dev.android_environment(), check=True, timeout=180,
+            cwd=dev.ANDROID, env=dev.android_environment(), check=True, timeout=600 if resolve else 180,
         )
         return json.loads(report.read_bytes())
 
@@ -380,12 +382,22 @@ def render(dependencies, apache):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail if the checked-in output is stale")
+    parser.add_argument(
+        "--resolve", action="store_true",
+        help="allow Cargo and Gradle to populate dependency caches from configured repositories",
+    )
     parser.add_argument("--android-artifacts", type=Path, help="reuse a local full release artifact JSON report")
     args = parser.parse_args(argv)
     try:
         apache = read_text(NOTICES / "sources" / "Apache-2.0.txt")
-        rows = json.loads(args.android_artifacts.read_bytes()) if args.android_artifacts else resolve_android()
-        outputs = render([*android_dependencies(rows, apache), *rust_dependencies(apache)], apache)
+        rows = (
+            json.loads(args.android_artifacts.read_bytes()) if args.android_artifacts
+            else resolve_android(resolve=args.resolve)
+        )
+        outputs = render(
+            [*android_dependencies(rows, apache), *rust_dependencies(apache, resolve=args.resolve)],
+            apache,
+        )
         if args.check:
             stale = [
                 filename for filename, content in outputs.items()

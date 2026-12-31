@@ -1,0 +1,34 @@
+name: Report a bug
+description: Document a reproducible build, runtime or generation problem
+body:
+  - type: markdown
+    attributes:
+      value: Keep credentials, user content and raw device logs private. See SECURITY.md for confidential reporting.
+  - type: input
+    id: version
+    attributes:
+      label: Commit or framework version
+      description: Include the template version if the project was initialized.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce the problem?
+      description: Use a fresh checkout and synthetic data. Include the command, preset and ABI.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What did you expect and what happened?
+      description: Include the first relevant error after removing personal details.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Give the OS, Android API, device type and relevant tool versions. Remove local paths and serial numbers.
+    validations:
+      required: true

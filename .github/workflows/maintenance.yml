@@ -1,0 +1,35 @@
+name: Dependency checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '24 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    name: Advisories, licenses and offline notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install cargo-deny with a verified digest
+        working-directory: ${{ runner.temp }}
+        run: |
+          file=cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --location --retry 3 --max-time 120 --output "$file" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$file"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $file" | sha256sum --check
+          tar -xzf "$file" --no-same-owner
+          echo "$RUNNER_TEMP/cargo-deny-0.22.3-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+      - name: Check advisories, sources and license terms
+        run: cargo deny --workspace --all-features --locked check advisories licenses sources
+      - name: Verify Android and Rust runtime attribution across presets
+        run: python scripts/build/notices.py --resolve --check

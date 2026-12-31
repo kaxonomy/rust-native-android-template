@@ -1,0 +1,37 @@
+name: Prepare the Android workspace
+description: Install the pinned Android, Rust and Gradle toolchains on a GitHub-hosted Linux runner
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - name: Read JDK version from the Android catalog
+      id: versions
+      shell: bash
+      run: |
+        python - <<'PY' >> "$GITHUB_OUTPUT"
+        from scripts.dev import android_pins
+        print("jdk=" + android_pins()["jdk"])
+        PY
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: ${{ steps.versions.outputs.jdk }}
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        validate-wrappers: true
+        cache-read-only: ${{ github.event_name == 'pull_request' || github.ref_name != github.event.repository.default_branch }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/bin/cargo-ndk
+        key: cargo-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'android/gradle/libs.versions.toml') }}
+    - name: Prepare the SDK, Android targets and cargo-ndk
+      shell: bash
+      run: |
+        python scripts/dev.py setup
+        python scripts/dev.py doctor
+        python scripts/build/android_locks.py --check

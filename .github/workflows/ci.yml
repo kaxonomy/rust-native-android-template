@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: '1'
+
+jobs:
+  host:
+    name: Rust, generators and bridge fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      fresh: ${{ steps.identity.outputs.fresh }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check template provenance
+        id: identity
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from scripts.dev import ROOT, read_toml
+          fresh = not read_toml(ROOT / "config/template.toml")["template"]["initialized"]
+          print("fresh=" + str(fresh).lower())
+          PY
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: rust-host-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - name: Check removable sources
+        if: steps.identity.outputs.fresh == 'true'
+        run: python scripts/template/demo_files.py
+      - name: Check formatting and lints, test all Rust features
+        run: |
+          cargo --version
+          python scripts/dev.py check --rust-only
+      - name: Exercise the host bridge without optional modules
+        run: cargo test --locked -p native-bridge --no-default-features --features minimal
+      - name: Test the developer commands, template and release verifier
+        run: python -m unittest discover -s tests -v
+
+  android:
+    name: Kotlin, lint and three-ABI debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Run Android checks and compile the native libraries
+        working-directory: android
+        run: ./gradlew --console=plain ktfmtCheck lintDebug testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :macrobenchmark:assembleBenchmark
+      - name: Check package identity, ABI set, metadata and permissions
+        run: python scripts/test/check_apk.py android/app/build/outputs/apk/debug/app-debug.apk --abis arm64-v8a,armeabi-v7a,x86_64
+      - name: Preserve test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-check-reports
+          path: android/*/build/reports/
+          if-no-files-found: warn
+          retention-days: 7
+
+  initialize:
+    name: New ${{ matrix.preset }} app
+    needs: host
+    if: needs.host.outputs.fresh == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: minimal
+            label: Café & Tea 50%
+            package: io.pine.tea_shop
+            project: tea-shop
+            blank: true
+          - preset: standard
+            label: Night Post
+            package: com.example.nightpost
+            project: night-post
+            blank: false
+          - preset: full
+            label: 灯台
+            package: org.example.lighthouse
+            project: lighthouse
+            blank: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Preview, initialize and generate in a clean checkout
+        env:
+          APP_LABEL: ${{ matrix.label }}
+          APP_PACKAGE: ${{ matrix.package }}
+          PROJECT_SLUG: ${{ matrix.project }}
+          PRESET: ${{ matrix.preset }}
+          BLANK: ${{ matrix.blank }}
+        run: |
+          args=(--name "$APP_LABEL" --package "$APP_PACKAGE" --project "$PROJECT_SLUG" --author "Template CI" --preset "$PRESET")
+          if [[ "$BLANK" == true ]]; then args+=(--remove-demo); fi
+          python scripts/template/init.py "${args[@]}" --dry-run
+          git diff --exit-code
+          python scripts/template/init.py "${args[@]}"
+          python scripts/dev.py add-feature settings
+          python scripts/dev.py add-component task_card
+      - name: Test the generated Rust app
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --manifest-path rust/app/Cargo.toml --all-targets --all-features -- -D warnings
+          cargo test --locked --manifest-path rust/app/Cargo.toml
+      - name: Compile the renamed application and both test packages
+        working-directory: android
+        run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :macrobenchmark:assembleBenchmark -Pabis=x86_64
+      - name: Check the renamed APK against the generated manifest
+        run: python scripts/test/check_apk.py android/app/build/outputs/apk/debug/app-debug.apk --abis x86_64

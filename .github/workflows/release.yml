@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the repository's Android upload key
+        required: true
+        default: false
+        type: boolean
+      publication:
+        description: Optionally create a GitHub release for the selected tag
+        required: true
+        type: choice
+        default: none
+        options: [none, draft, publish]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Verify release APK, bundle and symbols
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      commit: ${{ steps.identity.outputs.commit }}
+    steps:
+      - name: Require a signed, tagged build before publication
+        if: github.event_name == 'workflow_dispatch' && inputs.publication != 'none'
+        env:
+          SIGN: ${{ inputs.sign }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || "$SIGN" != true || "$GITHUB_REF_NAME" == -* ]]; then
+            echo "Select an existing release tag and enable signing." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Identify the release source
+        id: identity
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from scripts.dev import ROOT, read_toml
+          fresh = not read_toml(ROOT / "config/template.toml")["template"]["initialized"]
+          print("fresh=" + str(fresh).lower())
+          PY
+      - name: Verify the bundled license notices
+        run: python scripts/build/notices.py --resolve --check
+      - name: Build unsigned release artifacts
+        if: github.event_name != 'workflow_dispatch' || !inputs.sign
+        run: |
+          python scripts/dev.py release
+          python scripts/release/verify.py
+      - name: Build with the Android upload key
+        if: github.event_name == 'workflow_dispatch' && inputs.sign
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Set ANDROID_KEYSTORE_BASE64 in Actions secrets}"
+          umask 077
+          ANDROID_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/upload.XXXXXXXX")
+          export ANDROID_KEYSTORE_PATH
+          trap 'rm -f -- "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+          python scripts/dev.py release
+      - name: Check the certificates and stage the signed artifacts
+        if: github.event_name == 'workflow_dispatch' && inputs.sign
+        run: python scripts/release/verify.py --signed
+      - name: Verify every staged checksum
+        working-directory: artifacts/release
+        run: sha256sum --check SHA256SUMS
+      - name: Enforce the reference budget on the uninitialized standard template
+        if: github.event_name == 'push' && steps.identity.outputs.fresh == 'true'
+        run: |
+          python scripts/test/check_apk.py artifacts/release/app-release-unsigned.apk --variant release --abis arm64-v8a,armeabi-v7a,x86_64 --json > "$RUNNER_TEMP/size.json"
+          python scripts/test/compare_performance.py benchmarks/standard-release.json "$RUNNER_TEMP/size.json" --tolerance 10
+      - name: Archive the verified build including crash symbols
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Create the requested GitHub release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && inputs.publication != 'none' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-release
+          path: release
+      - name: Publish verified binaries and attributions
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION: ${{ inputs.publication }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          tag=$(jq -rn --arg tag "$GITHUB_REF_NAME" '$tag | @uri')
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" != "$BUILD_COMMIT" ]]; then
+            echo "The selected tag no longer points to the verified build." >&2
+            exit 1
+          fi
+          sha256sum --check SHA256SUMS
+          files=(app-release.apk app-release.aab LICENSE NOTICE THIRD-PARTY-NOTICES.txt)
+          sha256sum "${files[@]}" > SHA256SUMS
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes)
+          if [[ "$PUBLICATION" == draft ]]; then args+=(--draft); fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" "${files[@]}" SHA256SUMS

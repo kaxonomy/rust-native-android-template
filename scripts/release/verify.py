@@ -264,6 +264,9 @@ def verify_release(abis, preset, signed, output):
         bundle_name: outputs / "bundle" / "release" / bundle_name,
         MAPPING: outputs / "mapping" / "release" / MAPPING,
         SYMBOLS: outputs / "native-debug-symbols" / "release" / SYMBOLS,
+        "LICENSE": dev.ROOT / "LICENSE",
+        "NOTICE": dev.ROOT / "NOTICE",
+        "THIRD-PARTY-NOTICES.txt": dev.ROOT / "docs" / "licenses" / "THIRD-PARTY-NOTICES.txt",
     }
     pins = dev.android_pins()
     sdk = dev.sdk_root()
