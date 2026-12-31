@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var host: FrameLayout
     private lateinit var services: AndroidServices
     private var reducedMotion = false
+    private var pendingPresentation: Bundle? = null
     private var failure: AlertDialog? = null
     private val back =
         object : OnBackPressedCallback(false) {
@@ -73,7 +74,7 @@ class MainActivity : AppCompatActivity() {
                 add(Capability.Haptic)
                 add(Capability.Share)
             }
-            if (BuildConfig.DEMO && BuildConfig.MODULES == "full") {
+            if (BuildConfig.DEMO && BuildConfig.NETWORK) {
                 add(Capability.Connectivity)
                 add(Capability.DeviceInfo)
             }
@@ -85,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         views = NativeViews(this, host, session::send, session::hasPendingEdit, services::dispatch)
         onBackPressedDispatcher.addCallback(this, back)
         val link = if (savedInstanceState == null) incomingLink(intent) else ""
+        pendingPresentation = savedInstanceState?.getBundle(PRESENTATION)
         attach(savedInstanceState?.getByteArray(STATE), link)
     }
 
@@ -117,6 +119,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 views.apply(frame)
+                if (frame.base == 0) {
+                    views.restorePresentation(pendingPresentation)
+                    pendingPresentation = null
+                }
                 back.isEnabled = frame.canGoBack
             },
             ::showFailure,
@@ -145,7 +151,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun incomingLink(intent: Intent): String {
-        if (BuildConfig.MODULES != "full" || intent.action != Intent.ACTION_VIEW) return ""
+        if (!BuildConfig.LINKS || intent.action != Intent.ACTION_VIEW) return ""
         val uri = intent.data ?: return ""
         if (uri.scheme != packageName || uri.encodedAuthority != "open") return ""
         return uri.toString().takeIf { it.length <= 2048 }.orEmpty()
@@ -168,6 +174,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putByteArray(STATE, session.snapshot)
+        outState.putBundle(PRESENTATION, pendingPresentation ?: views.savePresentation())
         super.onSaveInstanceState(outState)
     }
 
@@ -181,5 +188,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val STATE = "native.snapshot"
+        const val PRESENTATION = "native.presentation"
     }
 }

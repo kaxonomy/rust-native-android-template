@@ -1,6 +1,8 @@
 plugins { alias(libs.plugins.android.library) }
 
-val templatePreset = extra["templatePreset"] as String
+val modules = (extra["templateModules"] as String).split(',')
+val images = "images" in modules
+val remoteImages = images && "network" in modules
 
 android {
     namespace = "dev.rustnative.renderer"
@@ -13,7 +15,7 @@ android {
     buildToolsVersion = libs.versions.buildTools.get()
     buildFeatures { buildConfig = true }
     defaultConfig {
-        buildConfigField("boolean", "ALLOW_NETWORK_IMAGES", (templatePreset == "full").toString())
+        buildConfigField("boolean", "ALLOW_NETWORK_IMAGES", remoteImages.toString())
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -22,8 +24,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.named("main") {
-        kotlin.directories +=
-            if (templatePreset == "minimal") "src/noImages/kotlin" else "src/images/kotlin"
+        kotlin.directories += if (!images) "src/noImages/kotlin" else "src/images/kotlin"
     }
     sourceSets.named("test") { resources.srcDir("../../tests/fixtures") }
 }
@@ -36,7 +37,7 @@ dependencies {
     api(project(":platform"))
     implementation(libs.androidx.recyclerview)
     implementation(libs.material)
-    if (templatePreset != "minimal") implementation(libs.coil)
-    if (templatePreset == "full") implementation(libs.coil.network)
+    if (images) implementation(libs.coil)
+    if (remoteImages) implementation(libs.coil.network)
     testImplementation(libs.junit)
 }

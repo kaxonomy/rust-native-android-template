@@ -1,8 +1,8 @@
 plugins { alias(libs.plugins.android.library) }
 
-val connectivity = extra["templatePreset"] == "full"
-val notifications =
-    providers.gradleProperty("notifications").orElse("false").get().toBooleanStrict()
+val modules = (extra["templateModules"] as String).split(',')
+val connectivity = "network" in modules
+val notifications = "notifications" in modules
 
 android {
     namespace = "dev.rustnative.platform"

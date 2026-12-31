@@ -86,7 +86,8 @@ class NativeSession : ViewModel() {
     }
 }
 
-internal sealed interface SessionProblem {
+/** Redacted categories only. Never include packets, activity objects or exception messages. */
+sealed interface SessionProblem {
     data class Protocol(val code: Int) : SessionProblem
 
     data object Unavailable : SessionProblem
@@ -102,6 +103,21 @@ internal sealed interface SessionProblem {
     data object Close : SessionProblem
 }
 
+/**
+ * Optional app-owned sink. Install at process startup. Enqueue work without blocking the caller.
+ */
+object NativeDiagnostics {
+    @Volatile var reporter: ((SessionProblem) -> Unit)? = null
+
+    internal fun notify(problem: SessionProblem) {
+        try {
+            reporter?.invoke(problem)
+        } catch (_: Exception) {
+            Log.w("NativeSession", "Diagnostic reporter failed")
+        }
+    }
+}
+
 private fun reportSessionProblem(problem: SessionProblem) {
     val message =
         when (problem) {
@@ -114,6 +130,7 @@ private fun reportSessionProblem(problem: SessionProblem) {
             SessionProblem.Close -> "Native session close failed"
         }
     Log.w("NativeSession", message)
+    NativeDiagnostics.notify(problem)
 }
 
 internal sealed interface SessionReply {

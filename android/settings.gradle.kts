@@ -54,8 +54,28 @@ require(appPackage.matches(Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+"))) {
     "Use an Android package with at least two lowercase identifiers in config/template.toml."
 }
 
-require(preset in setOf("minimal", "standard", "full")) {
-    "Choose minimal, standard, or full for the Android preset."
+val defaultsFile = layout.settingsDirectory.file("../config/defaults.toml")
+val defaults = Toml.parse(providers.fileContents(defaultsFile).asText.get())
+
+require(!defaults.hasErrors()) {
+    "Invalid config/defaults.toml: ${defaults.errors().joinToString()}"
+}
+
+val knownModules = listOf("storage", "images", "network", "links", "notifications")
+val profiles = defaults.getTableOrEmpty("profiles")
+
+require(preset in profiles.keySet()) { "Choose minimal, standard, or full for the Android preset." }
+
+val profile = requireNotNull(profiles.getArray(preset)).toList()
+val overrides = template.getTableOrEmpty("modules")
+
+require((profile + overrides.keySet()).all { it in knownModules }) {
+    "Unknown module. Choose from ${knownModules.joinToString()}."
+}
+
+val modules = knownModules.filter { name ->
+    providers.gradleProperty(name).orNull?.toBooleanStrict()
+        ?: overrides.getBoolean(name) { name in profile }
 }
 
 rootProject.name = projectName
@@ -68,7 +88,7 @@ val templateProperties =
         "templateName" to appName,
         "templateVersion" to appVersion,
         "templateVersionCode" to appVersionCode.toInt(),
-        "templatePreset" to preset,
+        "templateModules" to modules.joinToString(","),
         "templateDemo" to demo,
     )
 

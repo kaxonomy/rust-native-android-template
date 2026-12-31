@@ -41,6 +41,18 @@ class NativeAppTest {
             pressBack()
             awaitView(withText("Increase count"))
         }
+        // A second ActivityScenario creates a new ViewModel, JNI worker and Rust session.
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitView(withText("Settings"))
+            onView(withText("Settings")).perform(click())
+            awaitView(withText("Light"))
+            val storage = "storage" in BuildConfig.MODULES.split(',')
+            onView(withText("Light")).check(matches(if (storage) isChecked() else not(isChecked())))
+            if (storage) {
+                onView(withText("Light")).perform(click())
+                awaitView(allOf(withText("Light"), not(isChecked())))
+            }
+        }
     }
 
     @Test
@@ -57,6 +69,11 @@ class NativeAppTest {
             awaitView(withContentDescription("Count: 1"))
             onView(field).check(matches(withText("Hello")))
             onView(withText("1")).check(matches(isDisplayed()))
+            if (BuildConfig.NETWORK) {
+                onView(withText("Fill sample text")).perform(click())
+                awaitView(allOf(withText("Rust"), not(field)))
+                onView(field).check(matches(withText("Rust")))
+            }
         }
     }
 }

@@ -29,3 +29,13 @@ Use a typed request and ticketed result for a device service. A request must pas
 ## 007 · Controlled inputs and native gestures
 
 Keep the Android editor alive during patches. Acknowledge controlled values even when Rust rejects an edit, but leave newer edits and active IME composition alone. Native selection, press feedback and back progress stay local. Rust commits state, including tab histories and modal dismissal, once a gesture completes.
+
+## 008 · Disk and task lifetimes
+
+Use the app's private files directory and one SQLite connection on the serial worker. Keep small persistent preferences separate from versioned transient snapshots and from Keystore records. Validate schema ownership and migrate in a transaction before exposing the database. Recover by reopening failed reads or retrying a failed write. Never reset a damaged database automatically.
+
+Presentation snapshots contain only bounded integers for scroll offsets, stable row keys and selection in ordinary fields. A password editor contributes no presentation record. If application code unwinds, discard its in-flight Rust session before the next mount. An app's optional diagnostic sink receives categories without user input or raw exception strings.
+
+## 009 · Optional network and platform costs
+
+Resolve a preset and individual build overrides once in Gradle settings. Forward Rust features to Cargo and select the corresponding Kotlin sources, manifest entries and dependencies. The full client uses Rustls with its supported AWS-LC provider and Mozilla roots. Explicit TLS configuration avoids relying on a separate Java initialization path for a platform verifier. Apps with private trust anchors or an enterprise trust policy must review that choice. The demo's network example decodes bundled data locally. The HTTP tests use a loopback server. No user account, token or external service is needed.

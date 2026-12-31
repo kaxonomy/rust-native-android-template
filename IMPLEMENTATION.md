@@ -29,9 +29,9 @@ Each gate records executed evidence. Keep unresolved checks open. See [architect
 
 ## 5. Application infrastructure
 
-- [ ] Test optional networking with offline fixtures, cancellation and safe retries.
-- [ ] Verify SQLite repositories, migrations, preference persistence and cache expiry.
-- [ ] Check error reporting, safe logging and optional dependency boundaries.
+- [x] Test optional HTTP with deterministic loopback fixtures, cancellation, safe retries, pagination and cache policy. Use the local JSON decoder on Android without a backend.
+- [x] Verify SQLite repositories, migrations, existing-data preservation, disk-full rollback, preference persistence across new sessions and cache expiry.
+- [x] Verify typed error handling, unwind recovery and Logcat integration. Run 49 host tests and examples. Compile full for all ABIs. Run lint and formatting, 20 standard app device tests plus focused minimal and full device tests. Verify scroll and editor restoration across remounts.
 
 ## 6. Template functionality
 

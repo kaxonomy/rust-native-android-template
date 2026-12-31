@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["rust/app", "rust/bridge", "rust/design-system", "rust/platform", "rust/state", "rust/ui"]
+members = [
+    "rust/app", "rust/bridge", "rust/design-system", "rust/network", "rust/platform",
+    "rust/state", "rust/storage", "rust/ui",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,11 +17,22 @@ native-ui = { path = "rust/ui" }
 native-design = { path = "rust/design-system" }
 native-state = { path = "rust/state" }
 native-platform = { path = "rust/platform" }
+native-storage = { path = "rust/storage" }
+native-network = { path = "rust/network" }
 jni = "=0.22.5"
 postcard = { version = "=1.2.0", default-features = false, features = ["alloc"] }
+reqwest = { version = "=0.13.6", default-features = false, features = ["rustls-no-provider", "json", "query"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.158"
 thiserror = "=2.0.27"
+tokio = { version = "=1.55.1", features = ["rt", "macros", "sync", "time", "net", "io-util"] }
+tokio-util = "=0.7.20"
 tracing = "=0.1.45"
+tracing-android = "=0.2.0"
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["registry"] }
+webpki-roots = "=1.0.12"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

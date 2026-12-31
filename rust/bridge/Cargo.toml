@@ -12,9 +12,11 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["standard", "demo"]
 minimal = []
-standard = ["minimal"]
-full = ["standard"]
-demo = []
+standard = ["minimal", "storage"]
+full = ["standard", "network"]
+storage = ["application/storage"]
+network = ["application/network"]
+demo = ["application/demo"]
 
 [dependencies]
 native-design.workspace = true
@@ -25,6 +27,10 @@ postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+tracing-android.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

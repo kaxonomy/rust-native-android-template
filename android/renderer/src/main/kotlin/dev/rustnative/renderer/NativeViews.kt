@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
@@ -58,12 +60,25 @@ class NativeViews(
         var layoutDirty = false
         var ownsTap = false
         var animation: ObjectAnimator? = null
+        var pendingRowsRestore: PendingRowsRestore? = null
     }
 
     private val palette = ViewPalette(context)
     private val nodes = mutableMapOf<Int, Node>()
     private var screen: Node? = null
     private var applying = false
+    private var pendingEditorRestore: PendingEditorRestore? = null
+
+    private data class PendingEditorRestore(
+        val anchor: EditorAnchor,
+        val editor: EditText,
+        val listener: View.OnLayoutChangeListener,
+    )
+
+    private data class PendingRowsRestore(
+        val anchor: ViewportAnchor.Rows,
+        val listener: View.OnLayoutChangeListener,
+    )
 
     fun apply(frame: Frame) {
         requireMainThread()
@@ -128,11 +143,145 @@ class NativeViews(
 
     fun clear() {
         requireMainThread()
+        cancelEditorRestore()
         val obsolete = nodes.values.toList()
         nodes.clear()
         obsolete.forEach(::close)
         screen?.view?.let(host::removeView)
         screen = null
+    }
+
+    /** Captures native positions for the current stable screen and its retained children. */
+    fun savePresentation(): Bundle {
+        requireMainThread()
+        val root = screen ?: return Bundle()
+        val mounted = nodes.values.filter(::isOnScreen)
+        val viewports =
+            mounted
+                .asSequence()
+                .sortedByDescending { it.state.showing }
+                .mapNotNull { node ->
+                    when (val view = node.view) {
+                        is NativeScroll -> ViewportAnchor.Scroll(node.id, view.presentationOffset())
+                        is VirtualList ->
+                            node.pendingRowsRestore?.anchor
+                                ?: PresentationState.captureRows(node.id, view)
+                        else -> null
+                    }
+                }
+                .take(PresentationState.MAX_VIEWPORTS)
+                .toList()
+
+        val rootFocus = root.view.findFocus()
+        val focused =
+            mounted.firstOrNull { node ->
+                (node.view as? NativeTextField)?.editor?.let {
+                    it.isFocused && it.hasWindowFocus()
+                } == true
+            }
+                ?: rootFocus?.let { view ->
+                    mounted.firstOrNull { node -> (node.view as? NativeTextField)?.editor === view }
+                }
+        val editor = if (focused == null) pendingEditorRestore?.anchor else captureEditor(focused)
+        return PresentationState(root.id, viewports, editor).toBundle()
+    }
+
+    private fun captureEditor(node: Node): EditorAnchor? {
+        val field = editorFor(node) ?: return null
+        val start = field.selectionStart
+        val end = field.selectionEnd
+        return if (start in 0..Wire.MAX_TEXT_BYTES && end in 0..Wire.MAX_TEXT_BYTES) {
+            EditorAnchor(node.id, node.kind, start, end)
+        } else {
+            null
+        }
+    }
+
+    /** Restores a presentation snapshot after applying the replacement screen's mount frame. */
+    fun restorePresentation(saved: Bundle?) {
+        requireMainThread()
+        val root = screen ?: return
+        val presentation = PresentationState.fromBundle(saved) ?: return
+        if (presentation.rootId != root.id) return
+        cancelEditorRestore()
+
+        presentation.editor?.let(::scheduleEditorRestore)
+        for (anchor in presentation.viewports) {
+            val node = nodes[anchor.id]?.takeIf(::isOnScreen) ?: continue
+            when (anchor) {
+                is ViewportAnchor.Scroll ->
+                    (node.view as? NativeScroll)?.scrollToOffset(anchor.offset)
+                is ViewportAnchor.Rows ->
+                    (node.view as? VirtualList)?.let {
+                        restoreRows(node, it, anchor)
+                    }
+            }
+        }
+    }
+
+    private fun restoreRows(node: Node, list: VirtualList, anchor: ViewportAnchor.Rows) {
+        clearPendingRows(node)
+        val restored = PresentationState.restoreRows(anchor, list) ?: return
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clearPendingRows(node)
+        }
+        node.pendingRowsRestore = PendingRowsRestore(restored, listener)
+        list.addOnLayoutChangeListener(listener)
+    }
+
+    private fun clearPendingRows(node: Node) {
+        val restore = node.pendingRowsRestore ?: return
+        node.pendingRowsRestore = null
+        node.view.removeOnLayoutChangeListener(restore.listener)
+    }
+
+    private fun scheduleEditorRestore(anchor: EditorAnchor) {
+        val node = nodes[anchor.id]?.takeIf { it.kind == anchor.kind } ?: return
+        val editor = editorFor(node) ?: return
+        if (editor.isLaidOut && !editor.isLayoutRequested) {
+            restoreEditor(anchor, editor)
+        } else {
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                cancelEditorRestore()
+                restoreEditor(anchor, editor)
+            }
+            pendingEditorRestore = PendingEditorRestore(anchor, editor, listener)
+            editor.addOnLayoutChangeListener(listener)
+        }
+    }
+
+    private fun restoreEditor(anchor: EditorAnchor, editor: EditText) {
+        val node = nodes[anchor.id] ?: return
+        if (node.kind != anchor.kind || editorFor(node) !== editor || !editor.requestFocus()) return
+        val text = editor.text ?: return
+        val start = selectionBoundary(text, anchor.start)
+        val end = selectionBoundary(text, anchor.end)
+        editor.setSelection(start, end)
+    }
+
+    private fun cancelEditorRestore() {
+        val restore = pendingEditorRestore ?: return
+        pendingEditorRestore = null
+        restore.editor.removeOnLayoutChangeListener(restore.listener)
+    }
+
+    private fun editorFor(node: Node): EditText? {
+        if (
+            (node.kind != Kind.TextField && node.kind != Kind.SearchField) ||
+                !node.state.showing ||
+                !node.state.enabled ||
+                node.state.loading ||
+                !isOnScreen(node)
+        ) {
+            return null
+        }
+        return (node.view as? NativeTextField)?.editor
+    }
+
+    private fun isOnScreen(node: Node): Boolean {
+        var root = node
+        while (root.parent != null) root = checkNotNull(root.parent)
+        return root === screen
     }
 
     private fun create(id: Int, kind: Kind) {
@@ -325,6 +474,7 @@ class NativeViews(
             "Remove a View after detaching it and its children"
         }
         nodes.remove(id)
+        if (pendingEditorRestore?.anchor?.id == id) cancelEditorRestore()
         close(node)
         if (screen === node) {
             host.removeView(node.view)
@@ -449,6 +599,7 @@ class NativeViews(
     private fun renderTree(node: Node, parentShowing: Boolean, inherited: Style, theme: Boolean) {
         val state = node.state
         val showing = parentShowing && node.visible
+        if (!showing && pendingEditorRestore?.anchor?.id == node.id) cancelEditorRestore()
         val visibilityChanged = state.showing != showing
         state.showing = showing
         val nativeVisible =
@@ -712,6 +863,7 @@ class NativeViews(
 
     private fun close(node: Node) {
         stopAnimation(node)
+        clearPendingRows(node)
         if (node.ownsTap) node.view.setOnClickListener(null)
         node.widget.close()
     }
@@ -770,6 +922,9 @@ class NativeViews(
             isFillViewport = true
         }
 
+        fun presentationOffset(): Int =
+            (offset ?: scrollY).coerceIn(0, PresentationState.MAX_SCROLL)
+
         fun scrollToOffset(value: Int) {
             if (isLaidOut && !isLayoutRequested) {
                 offset = null
@@ -796,6 +951,20 @@ class NativeViews(
 
     private companion object {
         val DEFAULT_STYLE = Style()
+
+        fun selectionBoundary(text: CharSequence, offset: Int): Int {
+            val index = offset.coerceAtMost(text.length)
+            return if (
+                index > 0 &&
+                    index < text.length &&
+                    text[index - 1].isHighSurrogate() &&
+                    text[index].isLowSurrogate()
+            ) {
+                index - 1
+            } else {
+                index
+            }
+        }
 
         fun requireMainThread() {
             check(Looper.myLooper() === Looper.getMainLooper()) { "Views must be edited on main" }

@@ -1,0 +1,5 @@
+# Framework presets. Override individual choices in template.toml or with -P<module>=true|false.
+[profiles]
+minimal = []
+standard = ["storage", "images"]
+full = ["storage", "images", "network", "links"]

@@ -14,6 +14,33 @@ use native_design::Theme;
 use native_ui::{Environment, Event, Kind, Node, Op, Property, TreeError, reconcile};
 use protocol::{Body, Error, Frame, Request};
 
+/// Install once, on the JNI worker. Third-party spans may include URLs or user input.
+#[cfg(target_os = "android")]
+fn initialize_logcat() {
+    use std::sync::Once;
+    use tracing_subscriber::{filter::Targets, layer::SubscriberExt};
+
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let Ok(logcat) = tracing_android::layer("NativeRuntime") else {
+            return;
+        };
+        let level = if cfg!(debug_assertions) {
+            tracing::Level::DEBUG
+        } else {
+            tracing::Level::WARN
+        };
+        let targets = Targets::new()
+            .with_target("native_bridge", level)
+            .with_target("native_app", level);
+        // An embedding application may already have registered a subscriber.
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(targets).with(logcat),
+        );
+        tracing::debug!(protocol = protocol::VERSION, "JNI runtime ready");
+    });
+}
+
 #[derive(Default)]
 pub struct Session {
     app: Option<App>,
@@ -155,13 +182,29 @@ fn acknowledge_control(node: &Node, operations: &mut Vec<Op>) {
 }
 
 thread_local! {
-    static SESSION: RefCell<Session> = RefCell::new(Session::default());
+    static SESSION: RefCell<Option<Box<Session>>> = const { RefCell::new(None) };
+}
+
+/// Return the session to its slot only after normal completion. A panic is caught
+/// by jni-rs outside this scope. A retry then mounts the last acknowledged snapshot
+/// instead of reusing possibly half-mutated application state.
+fn with_session<T>(operation: impl FnOnce(&mut Session) -> T) -> T {
+    SESSION.with_borrow_mut(|slot| {
+        let mut session = slot.take().unwrap_or_default();
+        let result = operation(&mut session);
+        *slot = Some(session);
+        result
+    })
 }
 
 #[jni_mangle("dev.rustnative.renderer.NativeBridge")]
 pub fn version<'local>(mut env: EnvUnowned<'local>, _this: JObject<'local>) -> i32 {
-    env.with_env(|_| -> jni::errors::Result<_> { Ok(i32::from(protocol::VERSION)) })
-        .resolve::<ThrowRuntimeExAndDefault>()
+    env.with_env(|_| -> jni::errors::Result<_> {
+        #[cfg(target_os = "android")]
+        initialize_logcat();
+        Ok(i32::from(protocol::VERSION))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[jni_mangle("dev.rustnative.renderer.NativeBridge")]
@@ -175,7 +218,7 @@ pub fn exchange<'local>(
             return env.byte_array_from_slice(&Error::Oversized.packet());
         }
         let bytes = env.convert_byte_array(request)?;
-        SESSION.with_borrow_mut(|session| match session.exchange(&bytes) {
+        with_session(|session| match session.exchange(&bytes) {
             Ok(reply) => env.byte_array_from_slice(reply),
             Err(error) => {
                 tracing::warn!(code = error as u8, "bridge request rejected");
@@ -189,8 +232,27 @@ pub fn exchange<'local>(
 #[jni_mangle("dev.rustnative.renderer.NativeBridge")]
 pub fn close<'local>(mut env: EnvUnowned<'local>, _this: JObject<'local>) {
     env.with_env(|_| -> jni::errors::Result<()> {
-        SESSION.with_borrow_mut(|session| *session = Session::default());
+        SESSION.with_borrow_mut(|session| *session = None);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwind_discards_uncommitted_state_before_the_next_mount() {
+        with_session(|session| session.serial = 8);
+        assert!(
+            std::panic::catch_unwind(|| with_session(|session| {
+                assert_eq!(session.serial, 8);
+                session.serial += 1;
+                panic!("synthetic failure in reducer");
+            }))
+            .is_err()
+        );
+        with_session(|session| assert_eq!(session.serial, 0));
+    }
 }

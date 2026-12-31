@@ -12,7 +12,7 @@ val templatePackage = extra["templatePackage"] as String
 val templateName = extra["templateName"] as String
 val templateVersion = extra["templateVersion"] as String
 val templateVersionCode = extra["templateVersionCode"] as Int
-val templatePreset = extra["templatePreset"] as String
+val modules = (extra["templateModules"] as String).split(',').filter(String::isNotEmpty)
 val templateDemo = extra["templateDemo"] as Boolean
 
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -60,7 +60,9 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = templateVersionCode
         versionName = templateVersion
-        buildConfigField("String", "MODULES", "\"$templatePreset\"")
+        buildConfigField("String", "MODULES", "\"${(listOf("core") + modules).joinToString(",")}\"")
+        buildConfigField("boolean", "LINKS", ("links" in modules).toString())
+        buildConfigField("boolean", "NETWORK", ("network" in modules).toString())
         buildConfigField("boolean", "DEMO", templateDemo.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.addAll(selectedAbis) }
@@ -157,7 +159,12 @@ androidComponents {
                 buildAbis.set(selectedAbis)
                 apiLevel.set(androidMinSdk)
                 features.set(
-                    listOf(templatePreset) + if (templateDemo) listOf("demo") else emptyList()
+                    buildList {
+                        add("minimal")
+                        if ("network" in modules) add("network")
+                        if ("storage" in modules) add("storage")
+                        if (templateDemo) add("demo")
+                    }
                 )
                 releaseProfile.set(!debug)
                 cargoNdkVersion.set(cargoNdkPin)
@@ -176,8 +183,8 @@ androidComponents {
             tasks.register<WriteAppName>("write${taskSuffix}AppName") { appName.set(templateName) }
         checkNotNull(variant.sources.res)
             .addGeneratedSourceDirectory(labelTask, WriteAppName::outputDirectory)
-        if (templatePreset == "full") {
-            variant.sources.manifests.addStaticManifestFile("src/full/AndroidManifest.xml")
+        if ("links" in modules) {
+            variant.sources.manifests.addStaticManifestFile("src/links/AndroidManifest.xml")
         }
     }
 }

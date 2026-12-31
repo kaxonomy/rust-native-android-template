@@ -12,3 +12,6 @@ demo = true
 original = "0.1.0"
 framework = "0.1.0"
 initialized = ""
+
+# Optional boolean overrides for storage, images, network, links and notifications.
+[modules]

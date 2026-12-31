@@ -9,9 +9,20 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["storage", "demo"]
+storage = ["dep:native-storage", "dep:thiserror"]
+network = ["dep:native-network"]
+demo = []
+
 [dependencies]
 native-design.workspace = true
+native-network = { workspace = true, optional = true }
+native-platform.workspace = true
 native-state.workspace = true
+native-storage = { workspace = true, optional = true }
 native-ui.workspace = true
 serde.workspace = true
 postcard.workspace = true
+tracing.workspace = true
+thiserror = { workspace = true, optional = true }
