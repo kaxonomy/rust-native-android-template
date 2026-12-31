@@ -29,6 +29,8 @@ Test changed presets explicitly. A workspace test builds all members and cannot 
 
 Use an isolated, authorized emulator or test phone with no personal accounts. Match the ABI to the device. Gradle connected tests can act on multiple connected devices. Disconnect unrelated targets first. The commands below assume one x86_64 emulator.
 
+End any UI inspection session you started before running instrumentation. If Logcat reports `UiAutomationService … already registered!`, another client can interfere with Espresso's failure reporting and shutdown. Preserve the first failure and rerun with the test runner alone.
+
 ```console
 android/gradlew -p android :app:connectedDebugAndroidTest :platform:connectedDebugAndroidTest -Pabis=x86_64 -Ppreset=full
 python scripts/dev.py benchmark --android --smoke --abis x86_64
