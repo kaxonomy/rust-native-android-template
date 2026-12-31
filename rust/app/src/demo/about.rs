@@ -82,7 +82,11 @@ pub(super) struct About {
 }
 
 impl About {
-    pub fn reset(&mut self) {
+    pub fn attach(&mut self) {
+        self.sharing = false;
+    }
+
+    pub fn reset_page(&mut self) {
         self.page = 0;
     }
 

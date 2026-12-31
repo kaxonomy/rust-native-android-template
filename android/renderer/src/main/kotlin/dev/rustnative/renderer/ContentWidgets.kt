@@ -236,7 +236,7 @@ private fun iconButton(context: Context, palette: ViewPalette, onTap: () -> Unit
             val minimum = palette.dp(palette.theme.controlHeight)
             view.minimumWidth = minimum
             view.minimumHeight = minimum
-            view.isEnabled = state.enabled && !state.loading
+            view.isEnabled = state.enabled
             view.isSelected = state.checked
             view.contentDescription = state.label.ifBlank { state.hint }.ifBlank { null }
             val ripple = palette.get(Color.Accent)
@@ -282,7 +282,7 @@ private class IconBinding(private val view: ImageView, private val palette: View
         }
         val fallback =
             when {
-                !state.enabled || state.loading -> Color.Muted
+                !state.enabled -> Color.Muted
                 state.checked -> Color.Accent
                 else -> Color.Text
             }

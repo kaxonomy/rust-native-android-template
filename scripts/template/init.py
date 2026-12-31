@@ -145,17 +145,27 @@ def lockfile(changes: Changes, app: str, bridge: str, old: str, project: str) ->
 
 def remove_demo(changes: Changes) -> set[Path]:
     removed = verified_paths(changes)
+    entry = Path("rust/app/src/lib.rs")
+    source = changes.read(entry)
+    block = (
+        '#[cfg(feature = "demo")]\n'
+        "mod demo;\n"
+        '#[cfg(not(feature = "demo"))]\n'
+        "mod starter;\n"
+        '#[cfg(feature = "demo")]\n'
+        "use demo as content;\n"
+        '#[cfg(not(feature = "demo"))]\n'
+        "use starter as content;\n"
+    )
+    source, matches = re.subn(
+        "^" + re.escape(block), '#[path = "starter.rs"]\nmod content;\n', source, flags=re.MULTILINE
+    )
+    if matches != 1:
+        raise TemplateError("App composition changed. Keep the demo and remove its routes manually.")
+    changes.update(entry, source)
     for path in sorted(removed):
         changes.delete(path)
     changes.delete(INDEX)
-    entry = Path("rust/app/src/lib.rs")
-    source = changes.read(entry)
-    start = source.find('#[cfg(feature = "demo")]')
-    end = source.find("use starter as content;")
-    if start < 0 or end < start or source[start:end].count("mod demo;") != 1:
-        raise TemplateError("App composition changed. Keep the demo and remove its routes manually.")
-    source = source[:start] + '#[path = "starter.rs"]\nmod content;' + source[end + len("use starter as content;"):]
-    changes.update(entry, source)
     return removed
 
 

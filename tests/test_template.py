@@ -108,6 +108,21 @@ class InitializationTests(unittest.TestCase):
             self.assertIn("modified", result.stderr)
             self.assertEqual(fingerprint(project), before)
 
+    def test_modified_app_composition_refuses_demo_removal(self):
+        with project_copy() as project:
+            entry = project / "rust/app/src/lib.rs"
+            source = entry.read_text(encoding="utf-8")
+            entry.write_text(
+                source.replace("mod demo;\n", "mod demo;\npub mod account;\n", 1),
+                encoding="utf-8",
+            )
+            entry.with_name("account.rs").write_text("pub const ACTIVE: bool = true;\n", encoding="utf-8")
+            before = fingerprint(project)
+            result = initialize(project, "--remove-demo")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("App composition changed", result.stderr)
+            self.assertEqual(fingerprint(project), before)
+
     def test_demo_index_cannot_remove_unrelated_sources(self):
         with project_copy() as project:
             index = project / "scripts/template/demo-files.json"

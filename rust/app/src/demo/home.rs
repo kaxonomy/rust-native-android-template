@@ -29,6 +29,10 @@ pub(super) struct Home {
 }
 
 impl Home {
+    pub(super) fn attach(&mut self) {
+        self.sharing = false;
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.count.abs_diff(0) <= LIMIT as u32
     }

@@ -109,6 +109,13 @@ impl Page {
         *self.navigation.page()
     }
 
+    fn document_in_history(&self) -> Option<Document> {
+        match self.navigation.history(3)?.last()? {
+            Route::Document(doc) => Some(*doc),
+            _ => None,
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let nav = &self.navigation;
         if !nav.validate(&TABS, |route| {
@@ -125,11 +132,7 @@ impl Page {
         {
             return false;
         }
-        let document = match self.route() {
-            Route::Document(doc) => Some(doc),
-            _ => None,
-        };
-        self.about.valid(document)
+        self.about.valid(self.document_in_history())
             && (!self.gallery.has_modal() || self.route() == Route::Gallery)
             && (!self.performance.has_modal() || self.route() == Route::Performance)
     }
@@ -138,7 +141,9 @@ impl Page {
         self.name.clone_from(&environment.name);
         self.version.clone_from(&environment.version);
         self.copy.spanish = environment.language.split(['-', '_']).next() == Some("es");
+        self.home.attach();
         self.gallery.attach();
+        self.about.attach();
         if self.route() == Route::Performance {
             self.performance.prepare(self.copy);
         }
@@ -220,6 +225,7 @@ impl Page {
         }
 
         let previous = self.route();
+        let previous_document = self.document_in_history();
         let nav = &mut self.navigation;
         let changed = match (previous, &event) {
             (_, Event::Back) | (Route::About | Route::Document(_), Event::Tap(about::UP)) => {
@@ -268,8 +274,12 @@ impl Page {
             (Route::Document(doc), _) => self.about.paginate(doc, &event, effects),
         };
         let current = self.route();
+        if previous_document != self.document_in_history()
+            || matches!((&event, current), (Event::Link(_), Route::Document(_)))
+        {
+            self.about.reset_page();
+        }
         if previous != current {
-            self.about.reset();
             if current == Route::Performance {
                 self.performance.prepare(self.copy);
             }
@@ -396,12 +406,30 @@ mod tests {
         initial.link = "/about/notices".into();
         app.attach(&initial);
         assert_eq!(app.state.page.route(), Route::Document(Document::Notices));
+        let first = app.view(&env()).find(5045).unwrap().text.clone();
         step(&mut app, Event::Tap(5051));
+        let second = app.view(&env()).find(5045).unwrap().text.clone();
+        assert_ne!(first, second);
         step(&mut app, Event::Select(NAV, 1));
+        app = App::restore(&app.snapshot().unwrap()).unwrap();
+        app.attach(&env());
         step(&mut app, Event::Select(NAV, 3));
         assert_eq!(app.state.page.route(), Route::Document(Document::Notices));
+        let view = app.view(&env());
+        assert!(view.find(5044).unwrap().text.starts_with("2 / "));
+        assert_eq!(view.find(5045).unwrap().text, second);
+        step(&mut app, Event::Link(initial.link));
+        let view = app.view(&env());
+        assert!(view.find(5044).unwrap().text.starts_with("1 / "));
+        assert_eq!(view.find(5045).unwrap().text, first);
+        step(&mut app, Event::Tap(5051));
         step(&mut app, Event::Back);
         assert_eq!(app.state.page.route(), Route::About);
+        step(&mut app, Event::Tap(about::NOTICES));
+        let view = app.view(&env());
+        assert!(view.find(5044).unwrap().text.starts_with("1 / "));
+        assert_eq!(view.find(5045).unwrap().text, first);
+        step(&mut app, Event::Back);
         step(&mut app, Event::Back);
         assert_eq!(app.state.page.route(), Route::Settings);
         step(&mut app, Event::Back);
@@ -418,6 +446,32 @@ mod tests {
             assert!(!app.update(Event::Link(input.into())));
             assert!(app.state.page.is_home());
         }
+    }
+
+    #[test]
+    fn remount_reenables_interrupted_shares_without_replaying_them() {
+        let mut app = App::default();
+        app.attach(&env());
+        let home_share = Event::Tap(1015);
+        let about_share = Event::Tap(5013);
+        step(&mut app, home_share.clone());
+        assert!(!app.view(&env()).accepts(&home_share));
+        assert!(matches!(app.take_effects().as_slice(), [Op::Platform(_)]));
+
+        step(&mut app, Event::Tap(home::OPEN_ABOUT));
+        app.take_effects();
+        step(&mut app, about_share.clone());
+        assert!(!app.view(&env()).accepts(&about_share));
+        assert!(matches!(app.take_effects().as_slice(), [Op::Platform(_)]));
+
+        app.attach(&env());
+        assert!(app.take_effects().is_empty());
+        step(&mut app, about_share);
+        assert!(matches!(app.take_effects().as_slice(), [Op::Platform(_)]));
+        step(&mut app, Event::Select(NAV, 0));
+        app.take_effects();
+        step(&mut app, home_share);
+        assert!(matches!(app.take_effects().as_slice(), [Op::Platform(_)]));
     }
 
     #[test]
@@ -455,5 +509,21 @@ mod tests {
         page.navigation.select(3);
         page.navigation.push(Route::Document(Document::Inventory));
         assert!(!page.valid());
+    }
+
+    #[test]
+    fn an_out_of_range_page_in_inactive_settings_history_cannot_be_restored() {
+        let mut app = App::default();
+        app.attach(&env());
+        step(&mut app, Event::Link("/about/notices".into()));
+        step(&mut app, Event::Tap(5051));
+        step(&mut app, Event::Tap(5051));
+        step(&mut app, Event::Select(NAV, 0));
+        let navigation = &mut app.state.page.navigation;
+        navigation.select(3);
+        navigation.back();
+        navigation.push(Route::Document(Document::License));
+        navigation.select(0);
+        assert!(App::restore(&app.snapshot().unwrap()).is_none());
     }
 }

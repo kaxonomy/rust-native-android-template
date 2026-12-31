@@ -434,18 +434,23 @@ impl NetworkClient {
             .cache
             .as_ref()
             .filter(|_| options.access == Access::PublicCache);
-        let cache_key = cache.map(|_| request.url().to_string());
-        if let Some((cache, key)) = cache.zip(cache_key.as_deref())
-            && let Some(bytes) = cache.get(key)
-        {
-            check_cancellation(cancellation)?;
-            return decode_json(&bytes);
-        }
+        let pending_insert = if let Some(cache) = cache {
+            let key = request.url().to_string();
+            let (generation, cached) = cache.get(&key);
+            if let Some(bytes) = cached {
+                check_cancellation(cancellation)?;
+                return decode_json(&bytes);
+            }
+            Some((cache, generation, key))
+        } else {
+            None
+        };
         let response = self.execute(request, options.retry, cancellation).await?;
         let value = decode_json(&response.body)?;
-        if let (Some(cache), Some(key), Some(expires_at)) = (cache, cache_key, response.expires_at)
+        if let (Some((cache, generation, key)), Some(expires_at)) =
+            (pending_insert, response.expires_at)
         {
-            cache.insert(key, response.body, expires_at);
+            cache.insert(generation, key, response.body, expires_at);
         }
         Ok(value)
     }
@@ -565,6 +570,11 @@ impl NetworkClient {
     }
 
     async fn send(&self, request: Request) -> Result<ResponseBody, AttemptFailure> {
+        let invalidate = self
+            .inner
+            .cache
+            .as_ref()
+            .filter(|_| !request.method().is_safe());
         let mut response = self
             .inner
             .http
@@ -573,6 +583,9 @@ impl NetworkClient {
             .map_err(AttemptFailure::transport)?;
         if !response.status().is_success() {
             return Err(AttemptFailure::status(&response));
+        }
+        if let Some(cache) = invalidate {
+            cache.invalidate(response.url().as_str());
         }
         let limit = self.inner.config.max_response_bytes;
         if response

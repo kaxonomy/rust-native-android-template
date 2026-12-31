@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -25,6 +26,8 @@ import androidx.core.view.children
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomnavigation.BottomNavigationItemView
+import com.google.android.material.bottomnavigation.BottomNavigationMenuView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigation.NavigationView
@@ -97,7 +100,7 @@ private fun bottomNavigation(
     select: (Int) -> Unit,
 ): Widget {
     val view =
-        BottomNavigationView(context).apply {
+        ReselectableBottomNavigation(context).apply {
             isSaveEnabled = false
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             isItemHorizontalTranslationEnabled = false
@@ -112,8 +115,11 @@ private fun bottomNavigation(
     var applyingSelection = false
     var interactive = false
     view.setOnItemSelectedListener { item ->
-        if (!applyingSelection && interactive && !item.isChecked) select(item.order)
+        if (!applyingSelection && interactive) select(item.order)
         applyingSelection
+    }
+    view.setOnItemReselectedListener { item ->
+        if (!applyingSelection && interactive) select(item.order)
     }
     return Widget(
         view,
@@ -151,8 +157,28 @@ private fun bottomNavigation(
             }
             view.contentDescription = state.label.ifEmpty { null }
         },
-        close = { view.setOnItemSelectedListener(null) },
+        close = {
+            view.setOnItemSelectedListener(null)
+            view.setOnItemReselectedListener(null)
+        },
     )
+}
+
+private class ReselectableBottomNavigation(context: Context) : BottomNavigationView(context) {
+    override fun createNavigationBarMenuView(context: Context) =
+        object : BottomNavigationMenuView(context) {
+            override fun createNavigationBarItemView(context: Context) =
+                object : BottomNavigationItemView(context) {
+                    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(info)
+                        // Material hides the selected item's click action by default.
+                        if (isSelected && isEnabled) {
+                            info.isClickable = true
+                            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+                        }
+                    }
+                }
+        }
 }
 
 private fun navigationDrawer(
@@ -419,9 +445,6 @@ private fun View.forEachText(bind: (TextView) -> Unit) {
         is ViewGroup -> children.forEach { it.forEachText(bind) }
     }
 }
-
-private val WidgetState.interactive: Boolean
-    get() = showing && enabled && !loading
 
 private fun Color.orDefault(fallback: Color): Color = if (this == Color.Inherit) fallback else this
 

@@ -37,6 +37,7 @@ assert_eq!(fixture_item().ok().as_deref(), Some("Fixture item"));
 - Set `ReadOptions::retry` for reads that are safe to repeat. Timeouts and HTTP 408, 429, 502, 503, and 504 can trigger bounded exponential backoff. A `Retry-After` in seconds sets the minimum delay when it fits the backoff limit. Other `Retry-After` values leave the status as the result. The total operation deadline covers all attempts and backoff. Writes use one attempt.
 - Use `set_connectivity` to share the host's connectivity hint across client clones. Offline mode can serve fresh public cache hits and returns `Offline` for requests that need transport. A request checks connectivity before each attempt. Cancel a pending request or backoff with `CancellationToken::cancel`. An interrupted write can still have taken effect on the server.
 - Configure `CacheConfig` and use `Access::PublicCache` only when the URL, query values, and response are public. The in-memory cache requires `Cache-Control: public, max-age=<seconds>`, honors `Age` and its own TTL, and skips private, variant, and cookie-bearing responses. Cached data disappears with the client.
+- When a write receives a successful HTTP status, all client clones lose cached responses for that endpoint, including its query variants. This happens before reading or decoding the response body. The write also prevents cache insertion from reads already in flight. Related endpoints have independent cache entries.
 
 The tests run an HTTP fixture bound to an ephemeral loopback port and use synthetic data.
 

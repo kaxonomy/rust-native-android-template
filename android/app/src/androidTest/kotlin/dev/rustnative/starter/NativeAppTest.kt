@@ -3,6 +3,7 @@ package dev.rustnative.starter
 import android.content.Intent
 import android.net.Uri
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import androidx.recyclerview.widget.RecyclerView
@@ -55,6 +56,22 @@ class NativeAppTest {
     @After
     fun disableAccessibilityChecks() {
         AccessibilityChecks.disable()
+    }
+
+    @Test
+    fun reselectingSettingsFromLicensesReturnsToSettingsRoot() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openBottomDestination("Settings")
+            scrollAndClick(button("About"))
+            awaitView(button("Template license (Apache 2.0)"))
+            scrollAndClick(button("Template license (Apache 2.0)"))
+            awaitView(allOf(withText("Licenses"), isDisplayed()))
+            val settings = allOf(bottomDestination("Settings"), isSelected())
+            awaitView(settings)
+            onView(settings).perform(selectDestination(accessibilityClick = true))
+            awaitView(button("About"))
+            onView(withText("Licenses")).check(doesNotExist())
+        }
     }
 
     @Test
@@ -231,8 +248,8 @@ class NativeAppTest {
     }
 
     // Material tabs have long-press tooltips. A slow emulator can stretch an
-    // injected tap into a long press. Use the native accessibility click path.
-    private fun selectDestination() =
+    // injected tap into a long press. Invoke the click without injecting touch.
+    private fun selectDestination(accessibilityClick: Boolean = false) =
         actionWithAssertions(
             object : ViewAction {
                 override fun getConstraints(): Matcher<View> =
@@ -241,7 +258,13 @@ class NativeAppTest {
                 override fun getDescription() = "Activate a visible navigation destination"
 
                 override fun perform(ui: UiController, view: View) {
-                    check(view.performClick()) { "Navigation control rejected click" }
+                    if (accessibilityClick) {
+                        val click = AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK
+                        check(click in view.createAccessibilityNodeInfo().actionList)
+                        check(view.performAccessibilityAction(click.id, null))
+                    } else {
+                        check(view.performClick()) { "Navigation control rejected click" }
+                    }
                     ui.loopMainThreadUntilIdle()
                 }
             }

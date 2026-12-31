@@ -364,6 +364,125 @@ async fn offline_cache_only_serves_opted_in_fresh_public_responses() -> TestResu
 }
 
 #[tokio::test]
+async fn successful_write_evicts_public_reads_across_clones_before_decoding() -> TestResult {
+    let fixture = Fixture::bind().await?;
+    let client = fixture.client(ClientConfig {
+        cache: Some(CacheConfig::default()),
+        ..ClientConfig::default()
+    })?;
+    let writer = client.clone();
+    let endpoint = Endpoint::new(&["records"])?;
+    let other = Endpoint::new(&["other"])?;
+    let token = CancellationToken::new();
+    let public = ReadOptions {
+        access: Access::PublicCache,
+        retry: false,
+    };
+    let query = [("detail", true)];
+    let cache_control = "Cache-Control: public, max-age=60\r\n";
+    let server = async {
+        let mut peer = fixture.accept().await?;
+        peer.expect("GET /api/v1/records?detail=true HTTP/1.1")
+            .await?;
+        peer.reply("200 OK", cache_control, r#"{"id":1}"#).await?;
+        peer.expect("GET /api/v1/other HTTP/1.1").await?;
+        peer.reply("200 OK", cache_control, r#"{"id":3}"#).await?;
+        peer.expect("PATCH /api/v1/records HTTP/1.1").await?;
+        peer.reply("200 OK", "", "invalid JSON").await?;
+        peer.expect("GET /api/v1/records?detail=true HTTP/1.1")
+            .await?;
+        peer.reply("200 OK", cache_control, r#"{"id":2}"#).await
+    };
+    let requests = async {
+        let read = || client.get_json::<Record>(&endpoint, &query, public, &token);
+        let read_other = || client.get_json::<Record>(&other, &(), public, &token);
+        assert_eq!(read().await?, Record { id: 1 });
+        assert_eq!(read_other().await?, Record { id: 3 });
+        writer.set_connectivity(Connectivity::Offline);
+        assert_eq!(read().await?, Record { id: 1 });
+        writer.set_connectivity(Connectivity::Online);
+        assert_eq!(
+            writer
+                .write_json::<Record>(
+                    WriteMethod::Patch,
+                    &endpoint,
+                    &(),
+                    Authentication::Anonymous,
+                    &token,
+                )
+                .await,
+            Err(NetworkError::InvalidResponse)
+        );
+        writer.set_connectivity(Connectivity::Offline);
+        assert_eq!(read().await, Err(NetworkError::Offline));
+        assert_eq!(read_other().await?, Record { id: 3 });
+        writer.set_connectivity(Connectivity::Online);
+        assert_eq!(read().await?, Record { id: 2 });
+        writer.set_connectivity(Connectivity::Offline);
+        assert_eq!(read().await?, Record { id: 2 });
+        Ok::<(), NetworkError>(())
+    };
+    let (server, requests) = tokio::join!(server, requests);
+    server?;
+    requests?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_in_flight_during_write_cannot_repopulate_the_cache() -> TestResult {
+    let fixture = Fixture::bind().await?;
+    let client = fixture.client(ClientConfig {
+        cache: Some(CacheConfig::default()),
+        ..ClientConfig::default()
+    })?;
+    let endpoint = Endpoint::new(&["records"])?;
+    let token = CancellationToken::new();
+    let public = ReadOptions {
+        access: Access::PublicCache,
+        retry: false,
+    };
+    let (reading, read_started) = oneshot::channel();
+    let (written, write_finished) = oneshot::channel();
+    let server = async {
+        let mut read = fixture.accept().await?;
+        read.expect("GET /api/v1/records HTTP/1.1").await?;
+        reading.send(()).unwrap();
+        let mut write = fixture.accept().await?;
+        write.expect("DELETE /api/v1/records HTTP/1.1").await?;
+        write.reply("204 No Content", "", "").await?;
+        timeout(FIXTURE_TIMEOUT, write_finished).await?.unwrap();
+        read.reply(
+            "200 OK",
+            "Cache-Control: public, max-age=60\r\n",
+            r#"{"id":1}"#,
+        )
+        .await
+    };
+    let read = || client.get_json::<Record>(&endpoint, &(), public, &token);
+    let write = async {
+        timeout(FIXTURE_TIMEOUT, read_started).await??;
+        client
+            .write_json::<()>(
+                WriteMethod::Delete,
+                &endpoint,
+                &(),
+                Authentication::Anonymous,
+                &token,
+            )
+            .await?;
+        written.send(()).unwrap();
+        Ok::<(), Box<dyn std::error::Error>>(())
+    };
+    let (server, old, write) = tokio::join!(server, read(), write);
+    server?;
+    write?;
+    assert_eq!(old?, Record { id: 1 });
+    client.set_connectivity(Connectivity::Offline);
+    assert_eq!(read().await, Err(NetworkError::Offline));
+    Ok(())
+}
+
+#[tokio::test]
 async fn bounds_local_json_and_chunked_transport_and_redacts_invalid_input() -> TestResult {
     let fixture = Fixture::bind().await?;
     let client = fixture.client(ClientConfig {

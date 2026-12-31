@@ -21,6 +21,7 @@ internal class WidgetState {
     var text: String = ""
     var label: String = ""
     var hint: String = ""
+    var declaredEnabled: Boolean = true
     var enabled: Boolean = true
     var loading: Boolean = false
     var clickable: Boolean = false
@@ -32,6 +33,8 @@ internal class WidgetState {
     var source: String = ""
     var style: Style = Style()
     var showing: Boolean = false
+    val interactive: Boolean
+        get() = showing && enabled
 }
 
 internal class NativeButton(context: Context, private val palette: ViewPalette) :

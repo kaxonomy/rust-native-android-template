@@ -17,7 +17,7 @@ Captured from the standard debug app on Android 15. The demo includes a counter 
 
 1. Select **Use this template → Create a new repository**. Clone your new repository and open a terminal at its root. To try the demo unchanged, skip initialization.
 2. Install the prerequisites below and run `python scripts/dev.py setup`. Use `python3` or `py -3` if needed.
-3. Initialize once. The bare command prompts for your app name, package and author.
+3. Initialize once. The bare command prompts for your app name, author and package.
 
 ```console
 python scripts/template/init.py --name "My App" --package com.example.myapp --project my-app --author "Your Name" --remove-demo

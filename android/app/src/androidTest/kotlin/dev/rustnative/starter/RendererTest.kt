@@ -2,11 +2,13 @@ package dev.rustnative.starter
 
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CompoundButton
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.android.material.textfield.TextInputLayout
 import dev.rustnative.renderer.Body
 import dev.rustnative.renderer.BridgeException
 import dev.rustnative.renderer.Environment
@@ -130,6 +132,76 @@ class RendererTest {
                 assertNull(list.adapter)
                 renderer.clear()
                 assertEquals(0, host.childCount)
+            }
+        }
+    }
+
+    @Test
+    fun nestedInputsFollowAncestorInteractivityAndKeepTheirOwnEnabledState() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val host = FrameLayout(activity)
+                activity.addContentView(host, ViewGroup.LayoutParams(900, 1700))
+                val events = mutableListOf<Event>()
+                val renderer = NativeViews(activity, host, { events.add(it) }, { false })
+                renderer.apply(
+                    frame(
+                        0,
+                        Op.CreateView(1, Kind.Screen),
+                        Op.CreateView(2, Kind.Column),
+                        Op.CreateView(3, Kind.Column),
+                        Op.CreateView(4, Kind.Checkbox),
+                        Op.CreateView(5, Kind.TextField),
+                        Op.CreateView(6, Kind.Checkbox),
+                        Op.UpdateProperties(6, listOf(Property.Enabled(false))),
+                        Op.InsertChild(1, 2, 0),
+                        Op.InsertChild(2, 3, 0),
+                        Op.InsertChild(3, 4, 0),
+                        Op.InsertChild(3, 5, 1),
+                        Op.InsertChild(3, 6, 2),
+                        Op.ReplaceScreen(1),
+                    )
+                )
+                val screen = host.getChildAt(0) as ViewGroup
+                val parent = screen.getChildAt(0) as ViewGroup
+                val inputs = parent.getChildAt(0) as ViewGroup
+                val checkbox = inputs.getChildAt(0) as CompoundButton
+                val editor = requireNotNull((inputs.getChildAt(1) as TextInputLayout).editText)
+                val disabledCheckbox = inputs.getChildAt(2) as CompoundButton
+                assertTrue(checkbox.isEnabled)
+                assertTrue(editor.isEnabled)
+                assertEquals(false, disabledCheckbox.isEnabled)
+
+                fun assertBlocked(value: String) {
+                    assertEquals(false, checkbox.isEnabled)
+                    assertEquals(false, editor.isEnabled)
+                    assertEquals(false, disabledCheckbox.isEnabled)
+                    checkbox.isChecked = !checkbox.isChecked
+                    editor.setText(value)
+                    assertTrue(events.isEmpty())
+                }
+
+                renderer.apply(frame(1, Op.UpdateProperties(2, listOf(Property.Enabled(false)))))
+                assertBlocked("Disabled")
+                renderer.apply(
+                    frame(
+                        2,
+                        Op.UpdateProperties(
+                            2,
+                            listOf(Property.Enabled(true), Property.Loading(true)),
+                        ),
+                    )
+                )
+                assertBlocked("Loading")
+                renderer.apply(frame(3, Op.UpdateProperties(2, listOf(Property.Loading(false)))))
+                assertTrue(checkbox.isEnabled)
+                assertTrue(editor.isEnabled)
+                assertEquals(false, disabledCheckbox.isEnabled)
+                checkbox.performClick()
+                editor.setText("Accepted")
+                disabledCheckbox.isChecked = true
+                assertEquals(listOf(Event.Toggle(4, true), Event.Edit(5, "Accepted")), events)
+                renderer.clear()
             }
         }
     }

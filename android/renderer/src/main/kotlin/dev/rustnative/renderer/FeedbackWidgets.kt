@@ -151,7 +151,7 @@ private fun modalWidget(
                 panel.setPaddingRelative(inset, inset, inset, inset)
                 detail.setPaddingRelative(0, if (state.text.isEmpty()) 0 else palette.dp(8), 0, 0)
 
-                val enabled = state.enabled && !state.loading
+                val enabled = state.enabled
                 val confirmLabel = state.options.getOrElse(0) { "" }
                 val cancelLabel = state.options.getOrElse(1) { "" }
                 actions.visibility =
@@ -257,7 +257,7 @@ private fun snackbarWidget(
                 }
                 val current = snackbar
                 val bar = current ?: Snackbar.make(this, state.text, Snackbar.LENGTH_LONG)
-                val enabled = state.enabled && !state.loading
+                val enabled = state.enabled
                 bar.setText(state.text)
                 bar.setAnimationMode(
                     if (feedbackMotion(palette)) BaseTransientBottomBar.ANIMATION_MODE_SLIDE
@@ -320,7 +320,7 @@ private fun tooltipWidget(
     return Widget(
         button,
         render = { state ->
-            val enabled = state.enabled && !state.loading
+            val enabled = state.enabled
             val help = state.text.ifEmpty { state.hint }
             button.text = state.label.ifEmpty { help }
             button.contentDescription = null

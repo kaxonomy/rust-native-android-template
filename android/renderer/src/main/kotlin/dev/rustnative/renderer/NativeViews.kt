@@ -134,7 +134,7 @@ class NativeViews(
             val root = checkNotNull(screen) { "A rendered frame requires a screen" }
             for (node in nodes.values) {
                 if (node.parent == null)
-                    renderTree(node, node === root, DEFAULT_STYLE, themeChanged)
+                    renderTree(node, node === root, true, DEFAULT_STYLE, themeChanged)
             }
             if (createdView) restoreReturningViewports(effects)
             if (
@@ -307,9 +307,7 @@ class NativeViews(
     private fun editorFor(node: Node): EditText? {
         if (
             (node.kind != Kind.TextField && node.kind != Kind.SearchField) ||
-                !node.state.showing ||
-                !node.state.enabled ||
-                node.state.loading ||
+                !node.state.interactive ||
                 !isOnScreen(node)
         ) {
             return null
@@ -330,12 +328,7 @@ class NativeViews(
         val emit: (Event) -> Unit = { event ->
             val current = nodes[id]
             if (
-                current != null &&
-                    current.token === token &&
-                    !applying &&
-                    current.state.enabled &&
-                    !current.state.loading &&
-                    current.state.showing
+                current != null && current.token === token && !applying && current.state.interactive
             ) {
                 send(event)
             }
@@ -563,7 +556,7 @@ class NativeViews(
         val state = node.state
         for (property in properties) {
             when (property) {
-                is Property.Enabled -> state.enabled = property.value
+                is Property.Enabled -> state.declaredEnabled = property.value
                 is Property.Clickable -> state.clickable = property.value
                 is Property.Checked -> {
                     state.checked = property.value
@@ -636,12 +629,23 @@ class NativeViews(
         if (old.align != style.align || old.gap != style.gap) node.layoutDirty = true
     }
 
-    private fun renderTree(node: Node, parentShowing: Boolean, inherited: Style, theme: Boolean) {
+    private fun renderTree(
+        node: Node,
+        parentShowing: Boolean,
+        parentEnabled: Boolean,
+        inherited: Style,
+        theme: Boolean,
+    ) {
         val state = node.state
         val showing = parentShowing && node.visible
-        if (!showing && pendingEditorRestore?.anchor?.id == node.id) cancelEditorRestore()
+        val enabled = parentEnabled && state.declaredEnabled && !state.loading
+        if ((!showing || !enabled) && pendingEditorRestore?.anchor?.id == node.id) {
+            cancelEditorRestore()
+        }
         val visibilityChanged = state.showing != showing
+        val enabledChanged = state.enabled != enabled
         state.showing = showing
+        state.enabled = enabled
         val nativeVisible =
             node.visible &&
                 (node.parent?.kind != Kind.NavigationStack ||
@@ -678,8 +682,7 @@ class NativeViews(
         }
 
         val clickChanged = bindClick(node)
-        if (node.dirty || visibilityChanged || inheritedChange || theme) {
-            val enabled = state.enabled && !state.loading
+        if (node.dirty || visibilityChanged || enabledChanged || inheritedChange || theme) {
             if (node.view.isEnabled != enabled) node.view.isEnabled = enabled
             bindLabel(node)
             node.widget.render(state)
@@ -703,7 +706,7 @@ class NativeViews(
 
         for (child in node.children) {
             val active = node.kind != Kind.NavigationStack || child === node.children.last()
-            renderTree(child, showing && active, effective, theme)
+            renderTree(child, showing && active, enabled, effective, theme)
         }
         if (node.kind == Kind.NavigationStack) {
             val page = node.children.lastOrNull()?.takeIf { it.state.showing }
@@ -833,7 +836,7 @@ class NativeViews(
         when (op) {
             is Op.RequestFocus -> {
                 val node = node(op.id)
-                if (node.state.showing) {
+                if (node.state.interactive) {
                     val target = (node.view as? NativeTextField)?.editor ?: node.view
                     target.isFocusableInTouchMode = true
                     target.requestFocus()

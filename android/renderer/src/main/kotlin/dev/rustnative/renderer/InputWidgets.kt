@@ -65,7 +65,7 @@ private fun toggleWidget(
             rendering = true
             try {
                 showing = state.showing
-                val enabled = state.enabled && !state.loading
+                val enabled = state.enabled
                 if (button.isEnabled != enabled) button.isEnabled = enabled
                 if (!state.text.contentEquals(button.text)) button.text = state.text
                 button.contentDescription =
@@ -147,7 +147,7 @@ private fun sliderWidget(
         slider,
         render = { state ->
             showing = state.showing
-            val enabled = state.enabled && !state.loading
+            val enabled = state.enabled
             if (slider.isEnabled != enabled) slider.isEnabled = enabled
             slider.contentDescription =
                 state.label.ifBlank { state.text }.takeIf(String::isNotBlank)
@@ -227,7 +227,7 @@ private fun dropdownWidget(
         field,
         render = { state ->
             showing = state.showing
-            val enabled = state.enabled && !state.loading && state.options.isNotEmpty()
+            val enabled = state.enabled && state.options.isNotEmpty()
             if (options != state.options || !showing || !enabled) input.dismissDropDown()
             val restyle = theme != palette.theme || style != state.style
             if (restyle) {

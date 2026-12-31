@@ -34,14 +34,14 @@ Handle `Event::Tap(103)` in the feature reducer and request a refresh when state
 | Checkbox, Switch, RadioButton | Checked sets state. Toggle carries the requested state. Coordinate radio groups in the reducer. |
 | Slider, Dropdown | Select carries 0–100 for a slider or a zero-based Options index for a menu. Value controls selection. |
 | TopAppBar | Text title and optional navigation Icon and label. Navigation sends Tap. |
-| BottomNavigation, Tabs | Options and Value control labeled destinations. Supply Icons for the bottom bar and choose two to five items. |
+| BottomNavigation, Tabs | Options and Value control labeled destinations. Supply Icons for the bottom bar and choose two to five items. Selecting the current bottom destination again sends Select so the app can return to its root. |
 | NavigationDrawer | Native drawer with children as main content. Options hold destinations, Checked controls opening. Handle Select and Dismiss. |
 | Dialog, BottomSheet | Text title, Hint body, optional content children. First and second Options are confirm and cancel. Confirm sends Tap. Cancel, outside touch or back sends Dismiss. |
 | Snackbar, Tooltip | A snackbar action uses the first option. Remove on Tap or Dismiss. A tooltip uses Label as anchor text and Text for native help. |
 | ProgressIndicator, SkeletonLoader | Value sets progress. Loading selects indeterminate presentation. Motion follows preference and system setting. |
 | EmptyState, ErrorState | Text heading with optional Hint detail. Compose a separate recovery button if useful. |
 
-Set a property once per node. Missing property values reset to their defaults. Removing a node closes its native resources. Hide a retained node with `.visible(false)` when its transient state should survive. Prefer a conditional child for an expensive control that rarely appears.
+Set a property once per node. Missing property values reset to their defaults. A disabled or loading parent disables interaction throughout its subtree. Re-enabling it preserves each child’s own declared state. Removing a node closes its native resources. Hide a retained node with `.visible(false)` when its transient state should survive. Prefer a conditional child for an expensive control that rarely appears.
 
 ## Extend the library
 

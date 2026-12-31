@@ -48,6 +48,7 @@ pub(crate) struct ResponseCache {
 struct CacheState {
     entries: VecDeque<CacheEntry>,
     bytes: usize,
+    generation: u64,
 }
 
 struct CacheEntry {
@@ -78,8 +79,12 @@ impl ResponseCache {
         }
     }
 
-    pub(crate) fn get(&self, key: &str) -> Option<Arc<[u8]>> {
+    pub(crate) fn get(&self, key: &str) -> (u64, Option<Arc<[u8]>>) {
         let mut state = self.lock();
+        (state.generation, Self::get_entry(&mut state, key))
+    }
+
+    fn get_entry(state: &mut CacheState, key: &str) -> Option<Arc<[u8]>> {
         let index = state.entries.iter().position(|entry| entry.key == key)?;
         let entry = state.remove(index)?;
         if entry.expires_at <= Instant::now() {
@@ -91,7 +96,7 @@ impl ResponseCache {
         Some(body)
     }
 
-    pub(crate) fn insert(&self, key: String, body: Vec<u8>, expires_at: Instant) {
+    pub(crate) fn insert(&self, generation: u64, key: String, body: Vec<u8>, expires_at: Instant) {
         let size = key.len() + body.len();
         if size > self.config.max_bytes || expires_at <= Instant::now() {
             return;
@@ -102,6 +107,9 @@ impl ResponseCache {
             expires_at,
         };
         let mut state = self.lock();
+        if generation != state.generation {
+            return;
+        }
         if let Some(index) = state
             .entries
             .iter()
@@ -116,6 +124,22 @@ impl ResponseCache {
         }
         state.bytes += size;
         state.entries.push_back(new_entry);
+    }
+
+    pub(crate) fn invalidate(&self, resource: &str) {
+        let mut state = self.lock();
+        // One generation protects in-flight reads without keeping a history of written URLs.
+        state.generation = state.generation.wrapping_add(1);
+        let mut removed_bytes = 0;
+        state.entries.retain(|entry| {
+            if entry.key.split('?').next() == Some(resource) {
+                removed_bytes += entry.len();
+                false
+            } else {
+                true
+            }
+        });
+        state.bytes -= removed_bytes;
     }
 
     fn lock(&self) -> MutexGuard<'_, CacheState> {
